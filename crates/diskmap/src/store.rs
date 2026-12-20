@@ -12,7 +12,9 @@ pub fn home() -> Result<PathBuf, String> {
     if !h.is_absolute() {
         return Err("HOME is not an absolute path".into());
     }
-    Ok(h)
+    // The real path: snapshot paths must resolve to themselves, and actions
+    // check that to catch a parent folder swapped for a symlink.
+    h.canonicalize().map_err(|e| format!("HOME cannot be resolved: {e}"))
 }
 
 pub fn dir() -> Result<PathBuf, String> {

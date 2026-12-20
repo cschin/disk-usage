@@ -190,10 +190,11 @@ Kept from today's page: header and totals, the treemap with zoom and breadcrumb,
 1. Look up the id in the current `Model`; an unknown id or a stale `snap` is refused.
 2. The entry must have a target.
 3. The path must be absolute (it starts with `/`, so `open` can't read it as an option) and contain no NUL. Checked as an invariant.
-4. The path must still exist (`symlink_metadata`).
-5. **Terminal:** only ever a folder: the path if it is a directory, else its parent. A terminal given a file may run it.
-6. **Finder:** `open -R <path>`.
-7. `/usr/bin/open` runs with an argument vector, no shell, with a timeout. Tests replace it with a recorder, through a setting that exists only in test builds.
+4. The path must still exist (`symlink_metadata`) and not be a symlink.
+5. The path must still resolve to itself (`canonicalize`). Snapshot paths are real paths: `$HOME` is canonicalized before the walk, and the walk never follows symlinks. A parent folder swapped for a symlink since the measure is refused. The same check guards "Measure deeper".
+6. **Terminal:** only ever a folder: the path if it is a directory, else its parent. A terminal given a file may run it. A folder whose name ends in an extension a terminal or LaunchServices may treat as something to run (`.command`, `.tool`, `.terminal`, `.app`, shell and script types, bundles and packages: `TERMINAL_UNSAFE_EXT` in `actions.rs`, case-insensitive) is refused; Copy cd still works for it. The list is a denylist and has not been tried against Terminal by hand.
+7. **Finder:** `open -R <path>`.
+8. `/usr/bin/open` runs with an argument vector, no shell, with a timeout. Tests replace it with a recorder, through a setting that exists only in test builds.
 
 ### Terminal choice
 

@@ -332,6 +332,75 @@ fn actions_are_checked() {
 }
 
 #[test]
+fn parent_folder_swapped_for_a_symlink_is_refused() {
+    // security finding 2: big.bin's parent folder is replaced by a link to a
+    // look-alike folder elsewhere; the last component alone still looks fine.
+    let h = Home::new("swap");
+    let m = Model::new(snapshot(&h.0));
+    let g = m.generation().to_owned();
+    let t = "com.apple.Terminal";
+    let file = id_of(&m, "big.bin");
+    let dir = id_of(&m, HOSTILE[0]);
+    for act in [Act::Finder, Act::Terminal, Act::CopyPath, Act::CopyCd] {
+        assert!(actions::plan(&m, &msg(act, &file, &g), t).is_ok(), "{act:?} before the swap");
+    }
+    let elsewhere = h.0.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("big.bin"), b"y").unwrap();
+    fs::rename(h.0.join(HOSTILE[0]), h.0.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, h.0.join(HOSTILE[0])).unwrap();
+    for act in [Act::Finder, Act::Terminal, Act::CopyPath, Act::CopyCd] {
+        let r = actions::plan(&m, &msg(act, &file, &g), t);
+        assert!(r.as_ref().is_err_and(|e| e.contains("link")), "{act:?} after a parent swap: {r:?}");
+        let r = actions::plan(&m, &msg(act, &dir, &g), t);
+        assert!(r.is_err(), "{act:?} on the swapped folder itself: {r:?}");
+    }
+    assert_eq!(actions::still_real(&h.0), Ok(()), "the real home resolves to itself");
+}
+
+#[test]
+fn folders_named_like_documents_are_not_given_to_a_terminal() {
+    // security finding 3: a folder named x.command, x.app, x.terminal ... may be
+    // treated as something to run by the terminal or LaunchServices.
+    let h = Home::new("ext");
+    let bad = ["x.command", "y.APP", "z.terminal", "w.tool", "v.sh", "u.Workflow"];
+    let good = ["ok.git", ".cache", "com.apple.Safari", "plain", "trailing."];
+    let mut kids = vec![];
+    for n in bad.iter().chain(good.iter()) {
+        fs::create_dir(h.0.join(n)).unwrap();
+        fs::write(h.0.join(n).join("f.bin"), b"x").unwrap();
+        kids.push(node(n, G, NodeKind::Dir, vec![node("f.bin", G, NodeKind::File, vec![])]));
+    }
+    let mut s = snapshot(&h.0);
+    s.home.children = kids;
+    s.home.size = (bad.len() + good.len()) as u64 * G;
+    s.candidates.clear();
+    s.unreadable.clear();
+    let m = Model::new(s);
+    let g = m.generation().to_owned();
+    let t = "com.apple.Terminal";
+    for n in bad {
+        let id = id_of(&m, n);
+        let r = actions::plan(&m, &msg(Act::Terminal, &id, &g), t);
+        assert!(r.as_ref().is_err_and(|e| e.contains("Copy cd")), "{n}: {r:?}");
+        // a file inside it would open the same folder: refused too
+        let f = format!("n{}", m.nodes.iter().position(|x| x.name == "f.bin" && x.parent == m.parse_id(&id).and_then(|i| match i { Id::Node(i) => Some(i), _ => None })).unwrap());
+        assert!(actions::plan(&m, &msg(Act::Terminal, &f, &g), t).is_err(), "{n}/f.bin");
+        for act in [Act::Finder, Act::CopyCd, Act::CopyPath] {
+            assert!(actions::plan(&m, &msg(act, &id, &g), t).is_ok(), "{n}: {act:?} still works");
+        }
+    }
+    for n in good {
+        let id = id_of(&m, n);
+        assert_eq!(
+            actions::plan(&m, &msg(Act::Terminal, &id, &g), t),
+            Ok(Plan::Open(vec!["-b".into(), t.into(), h.0.join(n).into()])),
+            "{n}"
+        );
+    }
+}
+
+#[test]
 fn ipc_messages_are_parsed_strictly() {
     assert!(actions::parse(r#"{"act":"terminal","id":"n1","snap":"x"}"#).is_ok());
     assert!(actions::parse(r#"{"act":"terminal","id":"n1","snap":"x","path":"/etc"}"#).is_err(), "unknown field");

@@ -82,6 +82,42 @@ pub fn has_control(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b < 0x20 || b == 0x7f)
 }
 
+/// Refuse a path if any folder on the way to it is now a symlink, or the path
+/// no longer resolves to itself. Paths in a snapshot are real paths: the walk
+/// starts at a canonical root and never follows symlinks. So a path whose
+/// `realpath` differs had a parent swapped for a symlink (or similar) since the
+/// measure, and an action would land somewhere else.
+pub fn still_real(path: &Path) -> Result<(), String> {
+    match std::fs::canonicalize(path) {
+        Ok(real) if real == path => Ok(()),
+        Ok(_) => Err("refused: a folder on the way to it is now a link to somewhere else; measure again".into()),
+        Err(_) => Err("it no longer exists".into()),
+    }
+}
+
+/// Name extensions a terminal app (or LaunchServices for it) may treat as a
+/// document to run or an app to launch, even for a folder. A folder with such
+/// a name is never handed to a terminal; Copy cd still works for it.
+pub const TERMINAL_UNSAFE_EXT: [&str; 26] = [
+    "app", "command", "tool", "terminal", "sh", "bash", "zsh", "csh", "tcsh", "ksh", "fish", "py", "pl", "rb",
+    "scpt", "scptd", "applescript", "workflow", "action", "bundle", "plugin", "framework", "pkg", "mpkg",
+    "appex", "xpc",
+];
+
+/// True if the folder's own name ends in an extension from
+/// [`TERMINAL_UNSAFE_EXT`] (case-insensitive). A leading dot alone (`.cache`)
+/// is not an extension.
+pub fn terminal_unsafe_name(folder: &Path) -> bool {
+    let Some(name) = folder.file_name() else { return false };
+    let b = name.as_bytes();
+    let Some(dot) = b.iter().rposition(|&c| c == b'.') else { return false };
+    if dot == 0 {
+        return false;
+    }
+    let ext = String::from_utf8_lossy(&b[dot + 1..]).to_ascii_lowercase();
+    TERMINAL_UNSAFE_EXT.contains(&ext.as_str())
+}
+
 /// Check a request to measure a folder deeper: a current id of a tree folder
 /// in the home folder that is still a real folder (not a symlink). `home` is the
 /// real home folder ($HOME), not the one the snapshot file claims.
@@ -104,6 +140,7 @@ pub fn deeper_target(m: &Model, msg: &Msg, home: &Path) -> Result<std::path::Pat
     if !md.is_dir() {
         return Err("it is no longer a folder".into());
     }
+    still_real(&path)?;
     Ok(path)
 }
 
@@ -119,12 +156,19 @@ pub fn plan(m: &Model, msg: &Msg, terminal: &str) -> Result<Plan, String> {
         return Err("refused: not a plain absolute path".into());
     }
     let md = std::fs::symlink_metadata(&path).map_err(|_| "it no longer exists")?;
+    if md.file_type().is_symlink() {
+        return Err("refused: it is now a link to somewhere else; measure again".into());
+    }
+    still_real(&path)?;
     // A terminal is only ever given a folder: given a file, it may run it.
     let folder = if md.is_dir() { path.clone() } else { path.parent().ok_or("no parent folder")?.to_path_buf() };
     match msg.act {
         Act::Terminal => {
             if !TERMINALS.contains(&terminal) {
                 return Err("terminal app not allowed".into());
+            }
+            if terminal_unsafe_name(&folder) {
+                return Err("not opened: a terminal may treat a folder with this name as something to run; use Copy cd instead".into());
             }
             Ok(Plan::Open(vec!["-b".into(), terminal.into(), folder.into_os_string()]))
         }
