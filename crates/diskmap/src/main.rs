@@ -1,6 +1,7 @@
 //! `diskmap`: with no argument (or launched from Finder) it opens the app.
 
 mod app;
+mod log;
 mod store;
 #[cfg(feature = "web")]
 mod web;

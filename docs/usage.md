@@ -17,7 +17,8 @@ keychain. Without one the bundle is signed ad hoc, and macOS may ask for folder 
 1. **Measure again** walks your home folder (plus `/Applications` and `/opt/homebrew` for the totals). A progress bar shows
    how far it is; **Cancel** stops it. The result is saved as a snapshot; the 10 newest are kept.
 2. **The map:** each tile is a folder or file of 1 GiB or more; smaller items are grouped as "(smaller items)".
-   - Click a tile to zoom in. **Esc** or the breadcrumb goes back up.
+   - Click a tile to zoom in. The bar above the map shows where you are: **↑ Up** (or **Esc**) goes up one level,
+     a path segment jumps to that folder, and **Actions ▾** opens the right-click menu for the folder on screen.
    - A tile labelled `a/b/c` is a chain of folders that each hold a single large subfolder.
 3. **Right-click a tile:**
    - *Open Terminal here*: opens Terminal at that folder (at the enclosing folder for a file).
@@ -27,6 +28,10 @@ keychain. Without one the bundle is signed ad hoc, and macOS may ask for folder 
 4. **Candidates table:** places that match a cleanup rule, each 100 MiB or more. Nothing inside a candidate is listed
    twice, so the total is what removing them all would free.
 5. **Snapshots folder** button: shows `~/Library/Application Support/Disk Map/snapshots/` in Finder.
+
+**Log:** the app writes problems to `~/Library/Logs/Disk Map/diskmap.log` (and to stderr): page script errors,
+CSP violations, refused IPC messages, and programs that could not be started. The file is readable by you only
+(0600). At 1 MiB it is renamed to `diskmap.log.1` and a new one is started. Open it with Console.app or `tail -f`.
 
 Folders the app could not read are listed. If many are under `~/Library`, give Disk Map Full Disk Access in
 System Settings › Privacy & Security, then measure again.

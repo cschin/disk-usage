@@ -22,7 +22,7 @@ use tao::window::WindowBuilder;
 use wry::http::{Request, Response};
 use wry::{NewWindowResponse, WebViewBuilder};
 
-use crate::store;
+use crate::{log, store};
 
 const START: &str = "du://localhost/";
 const FDA: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
@@ -60,7 +60,7 @@ fn spawn(program: &str, args: Vec<OsString>) {
             Ok(mut c) => {
                 let _ = c.wait();
             }
-            Err(e) => eprintln!("diskmap: cannot run {program}: {e}"),
+            Err(e) => log::line(&format!("cannot run {program}: {e}")),
         }
     });
 }
@@ -92,7 +92,7 @@ pub fn run() -> Result<(), String> {
     if let Some(p) = store::latest() {
         match load(&p) {
             Ok(m) => *state.write().unwrap() = Some(m),
-            Err(e) => eprintln!("diskmap: {e}"),
+            Err(e) => log::line(&format!("cannot open snapshot: {e}")),
         }
     }
 
@@ -141,13 +141,13 @@ pub fn run() -> Result<(), String> {
                 let msg = match actions::parse(&raw) {
                     Ok(m) => m,
                     Err(e) => {
-                        eprintln!("diskmap: IPC dropped: {e}");
+                        log::line(&format!("IPC dropped: {e}"));
                         return;
                     }
                 };
                 match msg.act {
-                    Act::CspViolation => eprintln!("diskmap: CSP violation: {}", msg.detail.escape_debug()),
-                    Act::JsError => eprintln!("diskmap: page error: {}", msg.detail.escape_debug()),
+                    Act::CspViolation => log::line(&format!("CSP violation: {}", msg.detail)),
+                    Act::JsError => log::line(&format!("page error: {}", msg.detail)),
                     Act::Cancel => cancel.store(true, Ordering::Relaxed),
                     Act::OpenFda => spawn(OPEN, vec![FDA.into()]),
                     Act::RevealSnapshots => {
