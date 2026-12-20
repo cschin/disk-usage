@@ -98,6 +98,9 @@ pub fn still_real(path: &Path) -> Result<(), String> {
 /// Name extensions a terminal app (or LaunchServices for it) may treat as a
 /// document to run or an app to launch, even for a folder. A folder with such
 /// a name is never handed to a terminal; Copy cd still works for it.
+/// Tried by hand (macOS 27.3): Terminal given an empty `x.command` folder ran
+/// nothing and opened no window, so refusing with a message is also the
+/// clearer behaviour, not only the safer one.
 pub const TERMINAL_UNSAFE_EXT: [&str; 26] = [
     "app", "command", "tool", "terminal", "sh", "bash", "zsh", "csh", "tcsh", "ksh", "fish", "py", "pl", "rb",
     "scpt", "scptd", "applescript", "workflow", "action", "bundle", "plugin", "framework", "pkg", "mpkg",
