@@ -106,16 +106,25 @@ fn info_plist() -> String {
 
 const COLORS: [[u8; 3]; 6] = [[0x4e, 0x79, 0xa7], [0xf2, 0x8e, 0x2b], [0x59, 0xa1, 0x4f], [0xe1, 0x57, 0x59], [0x76, 0xb7, 0xb2], [0xed, 0xc9, 0x48]];
 
-/// A treemap on a dark rounded square, on the macOS icon grid (content ~80%).
+/// True when (x, y) lies inside the rectangle (x0, y0)–(x1, y1) with corners of radius `r`.
+fn in_rounded(x: f64, y: f64, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> bool {
+    let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+    if x < x0 || x > x1 || y < y0 || y > y1 {
+        return false;
+    }
+    let (cx, cy) = (x.clamp(x0 + r, x1 - r), y.clamp(y0 + r, y1 - r));
+    (x - cx).hypot(y - cy) <= r
+}
+
+/// A treemap of rounded tiles on a dark rounded square, on the macOS icon grid (content ~80%).
 fn pixel(x: f64, y: f64, tiles: &[(usize, Rect)]) -> [f64; 4] {
     let (m, r) = (0.1, 0.18); // margin, corner radius (unit coords)
-    let (cx, cy) = (x.clamp(m + r, 1.0 - m - r), y.clamp(m + r, 1.0 - m - r));
-    if x < m || x > 1.0 - m || y < m || y > 1.0 - m || (x - cx).hypot(y - cy) > r {
+    if !in_rounded(x, y, m, m, 1.0 - m, 1.0 - m, r) {
         return [0.0; 4];
     }
-    let gap = 0.012;
+    let (gap, tr) = (0.012, 0.03); // gap between tiles, tile corner radius
     for (i, t) in tiles {
-        if x > t.x + gap && x < t.x + t.w - gap && y > t.y + gap && y < t.y + t.h - gap {
+        if in_rounded(x, y, t.x + gap, t.y + gap, t.x + t.w - gap, t.y + t.h - gap, tr) {
             let c = COLORS[*i % COLORS.len()];
             return [c[0] as f64, c[1] as f64, c[2] as f64, 255.0];
         }
