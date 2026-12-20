@@ -389,7 +389,7 @@ mod tests {
         let f = start("view");
         let (st, _, body) = f.get(&format!("/view/{}?snap={}", f.dir_id, f.gen), &[f.cookie()]);
         assert_eq!(st, 200);
-        assert!(body.contains("template"), "a view fragment");
+        assert!(body.contains("hx-swap-oob"), "a view fragment");
         assert_eq!(f.get(&format!("/view/{}?snap=old", f.dir_id), &[f.cookie()]).0, 409);
         assert_eq!(f.get("/view/../../etc/passwd?snap=x", &[f.cookie()]).0, 409);
     }

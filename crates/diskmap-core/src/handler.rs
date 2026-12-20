@@ -6,6 +6,9 @@ use crate::render::{self, Mode};
 
 pub const PAGE_CSS: &str = include_str!("../assets/page.css");
 pub const UI_JS: &str = include_str!("../assets/ui.js");
+/// htmx 4.0.2, vendored; its sha256 is pinned in `assets/htmx.VERSION` and checked by a test.
+pub const HTMX_JS: &[u8] = include_bytes!("../assets/htmx.min.js");
+pub const HTMX_VERSION: &str = include_str!("../assets/htmx.VERSION");
 
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -73,6 +76,7 @@ pub fn handle(model: Option<&Model>, mode: Mode, req: &Req) -> Resp {
         },
         "/assets/page.css" => resp(200, "text/css; charset=utf-8", PAGE_CSS),
         "/assets/ui.js" => resp(200, "text/javascript; charset=utf-8", UI_JS),
+        "/assets/htmx.min.js" => resp(200, "text/javascript; charset=utf-8", HTMX_JS),
         p => {
             if let Some(rest) = p.strip_prefix("/assets/view-").and_then(|r| r.strip_suffix(".css")) {
                 return match model {

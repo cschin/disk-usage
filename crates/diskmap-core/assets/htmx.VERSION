@@ -1,0 +1,10 @@
+tag: v4.0.2
+release: https://github.com/bigskysoftware/htmx/releases/tag/v4.0.2 (prerelease: false)
+archive: https://github.com/bigskysoftware/htmx/archive/refs/tags/v4.0.2.tar.gz
+archive-sha256: 3478e97750a13b65fbece7c06e3d3918fd83db943662e6914ce9b97f2f4b9207
+file: dist/htmx.min.js
+sha256: fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd
+bytes: 37477
+licence: Zero-Clause BSD (htmx.LICENSE)
+config: <meta name="htmx-config"> only: history:false, includeIndicatorCSS:false, mode:same-origin, noSwap 204/304/4xx/5xx
+chosen: spike 1a, 2026-12-20 (option C)

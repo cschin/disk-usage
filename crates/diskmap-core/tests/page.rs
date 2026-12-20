@@ -132,7 +132,7 @@ fn hostile_names_are_escaped_everywhere() {
     let h = Home::new("esc");
     let m = Model::new(snapshot(&h.0));
     for html in all_html(&m) {
-        assert_eq!(html.matches("<script").count(), if html.starts_with("<!DOCTYPE") { 1 } else { 0 }, "only ui.js");
+        assert_eq!(html.matches("<script").count(), if html.starts_with("<!DOCTYPE") { 2 } else { 0 }, "only htmx.min.js and ui.js");
         assert!(!html.contains("<svg"), "no injected element");
         assert!(!html.contains("& <b>"), "no injected element (the page's own <b> is fine)");
         for (tag, attrs) in tags(&html) {
@@ -157,6 +157,9 @@ fn every_response_has_the_security_headers() {
         ("/", "", 200),
         ("/assets/page.css", "", 200),
         ("/assets/ui.js", "", 200),
+        ("/assets/htmx.min.js", "", 200),
+        ("/assets/htmx.VERSION", "", 404),
+        ("/assets/htmx.LICENSE", "", 404),
         (css.as_str(), "", 200),
         ("/assets/view-0000.css", "", 404),
         ("/view/n0", g.as_str(), 200),
@@ -178,6 +181,57 @@ fn every_response_has_the_security_headers() {
     assert_eq!(handle(Some(&m), Mode::App, &Req { method: "POST", path: "/", query: "" }).status, 405);
     assert_eq!(get(None, "/", "").status, 200, "empty state page");
     assert_eq!(get(None, "/view/n0", "snap=x").status, 409);
+}
+
+/// htmx is used narrowly: every element that fetches a view carries its own
+/// hx-get, hx-target and hx-swap (nothing inherited), fetches only a
+/// `/view/` URL of the current snapshot, and no attribute that runs code,
+/// boosts links or pushes history appears anywhere.
+#[test]
+fn htmx_attributes_are_explicit_and_narrow() {
+    let h = Home::new("hx");
+    let m = Model::new(snapshot(&h.0));
+    let page = String::from_utf8(get(Some(&m), "/", "").body).unwrap();
+    assert!(page.contains("name=\"htmx-config\""), "config comes from a meta tag");
+    let cfg = diskmap_core::render::HTMX_CONFIG;
+    for k in ["\"history\":false", "\"includeIndicatorCSS\":false", "\"mode\":\"same-origin\"", "\"4xx\""] {
+        assert!(cfg.contains(k), "htmx config lacks {k}");
+    }
+    let allowed = ["hx-get", "hx-target", "hx-swap", "hx-trigger", "hx-swap-oob"];
+    let mut gets = 0;
+    for html in all_html(&m) {
+        for (tag, attrs) in tags(&html) {
+            let hx: Vec<&String> = attrs.iter().filter(|a| a.starts_with("hx-")).collect();
+            for a in &hx {
+                assert!(allowed.contains(&a.as_str()), "{a} on <{tag}>");
+            }
+            let has = |k: &str| attrs.iter().any(|a| a == k);
+            if has("hx-get") {
+                gets += 1;
+                assert!(has("hx-target") && has("hx-swap") && has("hx-trigger") && has("data-zoom"), "<{tag}> {attrs:?}");
+            }
+            assert_eq!(has("data-zoom"), has("hx-get"), "every zoomable element fetches, and only those");
+        }
+        // hx-get values: only this snapshot's view URLs, for ids with a view
+        for part in html.split("hx-get=\"").skip(1) {
+            let url = &part[..part.find('"').unwrap()];
+            let (path, q) = url.split_once("?").unwrap();
+            assert_eq!(q, format!("snap={}", m.generation()));
+            let id = path.strip_prefix("/view/").unwrap();
+            assert!(matches!(m.parse_id(id), Some(Id::Node(k)) if m.nodes[k].zoomable()), "{url}");
+        }
+        for (needle, value) in [("hx-target=\"", "#map"), ("hx-swap=\"", "innerHTML"), ("hx-trigger=\"", "click consume")] {
+            for part in html.split(needle).skip(1) {
+                assert_eq!(&part[..part.find('"').unwrap()], value);
+            }
+        }
+    }
+    assert!(gets > 0, "some tiles zoom");
+    // a view fragment carries the breadcrumb out of band, and nothing else does
+    let frag = String::from_utf8(get(Some(&m), "/view/n0", &format!("snap={}", m.generation())).body).unwrap();
+    assert_eq!(frag.matches("hx-swap-oob=\"true\"").count(), 1);
+    assert!(frag.contains("<nav id=\"crumbs\""));
+    assert!(!page.contains("hx-swap-oob"));
 }
 
 #[test]

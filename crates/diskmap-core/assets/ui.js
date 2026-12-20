@@ -1,6 +1,7 @@
 // Disk Map page script. Plain JS, no eval, no inline handlers, no layout:
-// Rust renders every view; this file swaps them in, and shows the tooltip,
-// the right-click menu and toasts. Actions go to Rust by id, never by path.
+// Rust renders every view and htmx (vendored 4.0.2) swaps them in on click.
+// This file adds Esc, the tooltip, the right-click menu and toasts.
+// Actions go to Rust by id, never by path, and never through htmx.
 "use strict";
 (() => {
   const body = document.body;
@@ -30,29 +31,27 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
   }
 
-  async function go(id) {
-    if (!id) return;
-    const r = await fetch("/view/" + encodeURIComponent(id) + "?snap=" + encodeURIComponent(snap));
-    if (r.status === 409) { toast("The snapshot changed: reloading"); location.reload(); return; }
-    if (!r.ok) return;
-    // DOMParser never runs scripts; templates are inert until imported.
-    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
-    for (const t of doc.querySelectorAll("template[data-slot]")) {
-      const el = $(t.dataset.slot);
-      if (el) el.replaceChildren(document.importNode(t.content, true));
-    }
-    hideMenu();
+  // Zoom on click is htmx (hx-get on each tile and crumb). Error replies are
+  // never swapped (noSwap 4xx/5xx in the meta config); a stale snapshot reloads.
+  document.addEventListener("htmx:response:error", (e) => {
+    const r = e.detail && e.detail.ctx && e.detail.ctx.response;
+    if (r && r.status === 409) { toast("The snapshot changed: reloading"); location.reload(); }
+  });
+  document.addEventListener("htmx:before:request", () => hideMenu());
+
+  // Esc goes up: the same view URL a tile would fetch.
+  function up(id) {
+    if (!id || !window.htmx) return;
+    const url = "/view/" + encodeURIComponent(id) + "?snap=" + encodeURIComponent(snap);
+    htmx.ajax("GET", url, { target: "#map", swap: "innerHTML" });
   }
 
-  // Zoom: a click on a tile (or crumb) with data-zoom.
   document.addEventListener("click", (e) => {
     const cmd = e.target.closest("[data-cmd]");
     if (cmd) { send({ act: cmd.dataset.cmd }); return; }
     const item = e.target.closest("#menu [data-act]");
     if (item) { send({ act: item.dataset.act, id: item.dataset.id, snap }); hideMenu(); return; }
     hideMenu();
-    const z = e.target.closest("[data-zoom]");
-    if (z) go(z.dataset.zoom);
   });
 
   document.addEventListener("keydown", (e) => {
@@ -60,7 +59,7 @@
     const m = $("menu");
     if (m && !m.hidden) { hideMenu(); return; }
     const v = document.querySelector("#map .view");
-    if (v && v.dataset.up) go(v.dataset.up);
+    if (v && v.dataset.up) up(v.dataset.up);
   });
 
   // Right-click menu, built from data-acts (rendered by Rust).

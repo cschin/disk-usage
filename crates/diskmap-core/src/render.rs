@@ -102,6 +102,7 @@ fn tile(m: &Model, id: usize, nested: bool) -> Markup {
     }
     let end = m.view_of(id);
     let zoom = if m.nodes[end].zoomable() { Some(format!("n{end}")) } else { None };
+    let get = zoom.as_ref().map(|z| view_url(m, z));
     let label = m.label(id);
     let mut tip = format!("{label} \u{2014} {}", fmt_bytes(n.size));
     if let Some(r) = n.rule {
@@ -118,7 +119,9 @@ fn tile(m: &Model, id: usize, nested: bool) -> Markup {
         m.nodes[end].children.iter().copied().filter(|c| m.nested.get(c).is_some_and(|(h, _)| *h == id)).collect()
     };
     html! {
-        div class=(cls) data-id=(format!("n{end}")) data-zoom=[zoom] data-acts=[acts(m, end)] data-tip=(tip) {
+        div class=(cls) data-id=(format!("n{end}")) data-zoom=[zoom] data-acts=[acts(m, end)] data-tip=(tip)
+            hx-get=[get.as_ref()] hx-target=[get.as_ref().map(|_| "#map")] hx-swap=[get.as_ref().map(|_| "innerHTML")]
+            hx-trigger=[get.as_ref().map(|_| "click consume")] {
             div.lbl { span.nm { (label) } small { (fmt_bytes(n.size)) } }
             @for k in kids { (tile(m, k, true)) }
         }
@@ -138,7 +141,9 @@ fn crumbs(m: &Model, view: usize) -> Markup {
             } @else {
                 // every segment of a collapsed chain keeps its own id for actions;
                 // clicking one inside the current chain stays on this view
-                button.crumb type="button" data-zoom=(format!("n{}", m.view_of(c))) data-id=(format!("n{c}")) data-acts=[acts(m, c)] { (m.nodes[c].name) }
+                @let z = format!("n{}", m.view_of(c));
+                button.crumb type="button" data-zoom=(z) data-id=(format!("n{c}")) data-acts=[acts(m, c)]
+                    hx-get=(view_url(m, &z)) hx-target="#map" hx-swap="innerHTML" hx-trigger="click consume" { (m.nodes[c].name) }
             }
         }
     }
@@ -154,13 +159,26 @@ pub fn view_tiles(m: &Model, view: usize) -> Markup {
     }
 }
 
-/// `GET /view/{id}`: two templates, swapped in by `ui.js`.
+/// The URL htmx fetches for a view, tied to this snapshot's generation.
+pub fn view_url(m: &Model, id: &str) -> String {
+    format!("/view/{id}?snap={}", m.generation())
+}
+
+/// `GET /view/{id}`: the tiles (swapped into `#map` by htmx) and the
+/// breadcrumb (swapped out of band). Every hx-* attribute sits on the element
+/// it acts on; nothing is inherited.
 pub fn view_fragment(m: &Model, view: usize) -> Markup {
     html! {
-        template data-slot="map" { (view_tiles(m, view)) }
-        template data-slot="crumbs" { (crumbs(m, view)) }
+        (view_tiles(m, view))
+        nav id="crumbs" aria-label="Location" hx-swap-oob="true" { (crumbs(m, view)) }
     }
 }
+
+/// htmx 4 settings, read from a meta tag (no inline script): no history cache,
+/// no injected indicator styles, same-origin requests only, and error
+/// responses never swapped in (`ui.js` handles 409).
+pub const HTMX_CONFIG: &str =
+    r#"{"history":false,"includeIndicatorCSS":false,"mode":"same-origin","noSwap":[204,304,"4xx","5xx"]}"#;
 
 fn pct(r: &Rect, outer: &Rect) -> String {
     let p = r.percent_of(outer);
@@ -204,8 +222,10 @@ fn head(title: &str, gen: Option<&str>) -> Markup {
             meta charset="utf-8";
             meta name="viewport" content="width=device-width, initial-scale=1";
             title { (title) }
+            meta name="htmx-config" content=(HTMX_CONFIG);
             link rel="stylesheet" href="/assets/page.css";
             @if let Some(g) = gen { link rel="stylesheet" href=(format!("/assets/view-{g}.css")); }
+            script src="/assets/htmx.min.js" defer {}
             script src="/assets/ui.js" defer {}
         }
     }

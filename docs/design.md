@@ -41,7 +41,7 @@ The tool stays **read-only**: it measures, shows, and opens a terminal or Finder
 ```
 Cargo.toml                (workspace)
 crates/diskmap-core/      library: walk, rules, snapshot, layout, model, render, actions, handler
-  assets/                 page.css, ui.js, htmx.min.js (if chosen) + VERSION
+  assets/                 page.css, ui.js, htmx.min.js (4.0.2) + htmx.VERSION + htmx.LICENSE
 crates/diskmap/           binary: main.rs, app.rs (wry/tao), web.rs (axum, feature "web")
 xtask/                    cargo xtask bundle: Info.plist, icon, codesign
 archive/python/           the retired Python, for reference only
@@ -176,7 +176,8 @@ Rendering rules:
 
 - All text goes through maud's escaping. No `PreEscaped` on any value that comes from the disk.
 - No inline `<script>`, no inline `style=` attributes, no event-handler attributes. Tile positions go in a generated stylesheet per snapshot (`view-G.css`, classes by id), served from `'self'`. Spike 1a confirms this works under the CSP.
-- htmx attributes, if htmx is chosen, are only `hx-get`, `hx-target`, `hx-swap`, each set on its own element. No inheritance, `hx-on`, `hx-vals='js:...'`, `hx-boost` or `hx-push-url`.
+- htmx 4.0.2 attributes are only `hx-get`, `hx-target`, `hx-swap` and `hx-trigger="click consume"` (so a nested tile's click does not also fire its host tile), each set on its own element, plus `hx-swap-oob` on the breadcrumb in view fragments. No inheritance, `hx-on`, `hx-vals='js:...'`, `hx-boost` or `hx-push-url`. A test checks every rendered element against this list.
+- htmx config, from `<meta name="htmx-config">` only: `history:false`, `includeIndicatorCSS:false`, `mode:"same-origin"`, `noSwap:[204,304,"4xx","5xx"]`. Error replies are never swapped in; `ui.js` reloads on 409. Esc uses `htmx.ajax` on the same `/view/` URL.
 - The context menu's actions per tile come from a `data-acts` attribute rendered by Rust from the id table.
 
 Kept from today's page: header and totals, the treemap with zoom and breadcrumb, the candidates table, the largest items table, tooltip, right-click menu, toast.
@@ -265,6 +266,8 @@ Each run must pass:
 5. **Records:** the exact version and GitHub release tag URL, sha256, size in bytes, licence, and lines of our own JS needed.
 
 It also settles whether the per-snapshot stylesheet works under `style-src 'self'`, and whether XHR and `fetch` to `du://` are same-origin in WKWebView.
+
+**Result (2026-12-20, `scratch/spike-1a-results.jsonl`):** C (htmx 4.0.2, stable) chosen. A passed in app and web; C passed in web with no CSP violations; B failed in both (it left `htmx-current-path-for-history` in sessionStorage). C's app run reported that same key, but the app run shares one origin and ran B just before C, and 4.0.2's source never mentions sessionStorage or localStorage, so the key was left by B. C's swap, breadcrumb and Esc steps all passed in the app with no CSP violations. A clean app run of C alone has not been done.
 
 **Choice rule:** C if it is a stable release and passes all five; else B if it passes; else A. The chosen file goes to `crates/diskmap-core/assets/htmx.min.js`, with a `VERSION` file (tag, URL, sha256). A test checks the built-in bytes against that hash.
 
