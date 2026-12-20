@@ -19,6 +19,7 @@ keychain. Without one the bundle is signed ad hoc, and macOS may ask for folder 
 2. **The map:** each tile is a folder or file of 1 GiB or more; smaller items are grouped as "(smaller items)".
    - Click a tile to zoom in. The bar above the map shows where you are: **↑ Up** (or **Esc**) goes up one level,
      a path segment jumps to that folder, and **Actions ▾** opens the right-click menu for the folder on screen.
+   - **⌘Q** quits the app and **⌘H** hides it (the Disk Map menu). Closing the window also quits.
    - A tile labelled `a/b/c` is a chain of folders that each hold a single large subfolder.
 3. **Right-click a tile:**
    - *Open Terminal here*: opens Terminal at that folder (at the enclosing folder for a file).

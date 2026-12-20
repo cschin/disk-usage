@@ -16,7 +16,7 @@ use diskmap_core::render::{fmt_bytes, Mode};
 use diskmap_core::snapshot::{self, Snapshot};
 use diskmap_core::walk::{Options, WalkError};
 use tao::dpi::LogicalSize;
-use tao::event::{Event, WindowEvent};
+use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
 use wry::http::{Request, Response};
@@ -83,6 +83,37 @@ fn copy(bytes: Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
+/// The standard app menu, so Cmd-Q quits and Cmd-H hides. tao has no menus,
+/// so this is set on NSApp directly. The items use AppKit's own `terminate:`
+/// and `hide:` actions; nothing here reaches the page.
+fn install_app_menu() {
+    use objc2::{sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem};
+    use objc2_foundation::ns_string;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        log::line("app menu not installed: not on the main thread");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let app_menu = NSMenu::new(mtm);
+    // SAFETY: `hide:` and `terminate:` are NSApplication actions taking one sender argument.
+    let hide = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), ns_string!("Hide Disk Map"), Some(sel!(hide:)), ns_string!("h"))
+    };
+    let quit = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), ns_string!("Quit Disk Map"), Some(sel!(terminate:)), ns_string!("q"))
+    };
+    app_menu.addItem(&hide);
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    app_menu.addItem(&quit);
+    let app_item = NSMenuItem::new(mtm);
+    app_item.setSubmenu(Some(&app_menu));
+    let bar = NSMenu::new(mtm);
+    bar.addItem(&app_item);
+    app.setMainMenu(Some(&bar));
+}
+
 fn load(path: &PathBuf) -> Result<Arc<Model>, String> {
     Ok(Arc::new(Model::new(Snapshot::load(path)?)))
 }
@@ -133,6 +164,8 @@ pub fn run() -> Result<(), String> {
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            // After NSApp has finished launching, so nothing replaces the menu.
+            Event::NewEvents(StartCause::Init) => install_app_menu(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 cancel.store(true, Ordering::Relaxed);
                 *flow = ControlFlow::Exit;

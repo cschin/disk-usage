@@ -62,7 +62,7 @@ cargo run --release -p diskmap -- --help
 
 ## Not yet done
 
-A native menu bar, cleanup-script suggestions, and notarized distribution.
+A full native menu bar (the app menu has only Hide, ⌘H, and Quit, ⌘Q), cleanup-script suggestions, and notarized distribution.
 
 ## Licence
 
