@@ -1,0 +1,34 @@
+# A Pangea Strata project: what it needs on any machine (docs/desktop_app.md). Made by `strata document`,
+# checked by `strata document check`; where each thing is on this machine stays in .strata/, outside git.
+
+[project]
+id = "8b49efd4-dad2-4b63-ab3a-9ff5ed780964"
+name = "disk-usage"
+scenario = "app-prototype"
+kinds = ["coding"]
+made_with = "strata 0.8.1"
+
+[[program]]
+name = "pdf2md"
+
+[program.sha256]
+macos-aarch64 = "330714785c3fe18cd1b62008a29174e8b328db06d8eb0052e69ea80d77cc3385"
+
+[[program]]
+name = "pdftotext"
+
+[program.sha256]
+macos-aarch64 = "c6fbd7bda10a6fa9b5023926978c1de8ea3efb2057e69e4c4b90fdf6c5ea1124"
+
+[[program]]
+name = "rg"
+
+[program.sha256]
+macos-aarch64 = "b91f1a981c617d872bac262f4879f214bed1f166544ee2771d8ca0e4ddb0e846"
+
+[models]
+default = "claude"
+kinds = ["agy-cli", "claude-cli", "local"]
+
+[outside]
+needs = ["git", "claude"]

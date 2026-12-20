@@ -1,0 +1,15 @@
+.strata/
+scratch/
+# app-prototype scenario
+target/
+.venv/
+__pycache__/
+*.pyc
+dist/
+*.dmg
+# generated outputs: they list real home-folder paths and sizes
+disk_tree.json
+disk_usage_*.html
+notes.json
+# Disk Map snapshots, if ever saved here
+*.snapshot.json

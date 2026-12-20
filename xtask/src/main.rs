@@ -1,0 +1,192 @@
+//! `cargo xtask bundle [--sign IDENTITY]`: build `target/bundle/Disk Map.app`.
+//!
+//! - release build of `diskmap`, copied to `Contents/MacOS/diskmap`
+//! - `Info.plist`
+//! - `AppIcon.icns`: a treemap drawn in Rust at every iconset size, packed by `iconutil`
+//! - signed with `codesign`: the identity from `--sign` or `DISKMAP_SIGN_ID`, else ad hoc
+//!   (an ad hoc signature changes with every build, so macOS may ask for access again)
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use diskmap_core::layout::{squarify, Rect};
+
+const NAME: &str = "Disk Map";
+const BUNDLE_ID: &str = "com.diploidgenomics.diskmap";
+const MIN_MACOS: &str = "12.0";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("bundle") => {
+            let sign = match args.get(1).map(String::as_str) {
+                Some("--sign") => args.get(2).cloned(),
+                None => std::env::var("DISKMAP_SIGN_ID").ok(),
+                Some(a) => Err(format!("unexpected argument {a:?}")).unwrap_or_else(|e: String| die(&e)),
+            };
+            bundle(sign)
+        }
+        Some("icon") => args.get(1).ok_or("usage: cargo xtask icon OUT.png".to_string()).and_then(|p| write_png(Path::new(p), 1024)),
+        _ => Err("usage: cargo xtask bundle [--sign IDENTITY] | cargo xtask icon OUT.png".into()),
+    };
+    if let Err(e) = r {
+        die(&e);
+    }
+}
+
+fn die(e: &str) -> ! {
+    eprintln!("xtask: {e}");
+    std::process::exit(2)
+}
+
+fn run(cmd: &mut Command) -> Result<(), String> {
+    let st = cmd.status().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if st.success() { Ok(()) } else { Err(format!("{cmd:?} failed: {st}")) }
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+fn bundle(sign: Option<String>) -> Result<(), String> {
+    let root = root();
+    run(Command::new(std::env::var("CARGO").unwrap_or("cargo".into())).current_dir(&root).args(["build", "--release", "-p", "diskmap"]))?;
+    let out = root.join("target/bundle");
+    let app = out.join(format!("{NAME}.app"));
+    let _ = fs::remove_dir_all(&app);
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
+    fs::copy(root.join("target/release/diskmap"), contents.join("MacOS/diskmap")).map_err(|e| e.to_string())?;
+    fs::write(contents.join("Info.plist"), info_plist()).map_err(|e| e.to_string())?;
+    run(Command::new("/usr/bin/plutil").arg("-lint").arg(contents.join("Info.plist")))?;
+
+    // iconutil refused the iconset inside the sandbox; the .icns container is
+    // simple, so it is written here: PNG entries of the modern types.
+    fs::write(contents.join("Resources/AppIcon.icns"), icns()?).map_err(|e| e.to_string())?;
+
+    let id = sign.unwrap_or_else(|| {
+        eprintln!("xtask: no signing identity (--sign or DISKMAP_SIGN_ID): signing ad hoc. Full Disk Access may need granting again after each build.");
+        "-".into()
+    });
+    run(Command::new("/usr/bin/codesign").args(["--force", "--timestamp=none", "--sign", &id]).arg(&app))?;
+    run(Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--verbose=1"]).arg(&app))?;
+    println!("built {}", app.display());
+    Ok(())
+}
+
+fn info_plist() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>{NAME}</string>
+  <key>CFBundleDisplayName</key><string>{NAME}</string>
+  <key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>
+  <key>CFBundleExecutable</key><string>diskmap</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{v}</string>
+  <key>CFBundleVersion</key><string>{v}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>{MIN_MACOS}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>Disk Map measures how much space your folders use. It never changes or deletes files.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Disk Map measures how much space your folders use. It never changes or deletes files.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Disk Map measures how much space your folders use. It never changes or deletes files.</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+const COLORS: [[u8; 3]; 6] = [[0x4e, 0x79, 0xa7], [0xf2, 0x8e, 0x2b], [0x59, 0xa1, 0x4f], [0xe1, 0x57, 0x59], [0x76, 0xb7, 0xb2], [0xed, 0xc9, 0x48]];
+
+/// A treemap on a dark rounded square, on the macOS icon grid (content ~80%).
+fn pixel(x: f64, y: f64, tiles: &[(usize, Rect)]) -> [f64; 4] {
+    let (m, r) = (0.1, 0.18); // margin, corner radius (unit coords)
+    let (cx, cy) = (x.clamp(m + r, 1.0 - m - r), y.clamp(m + r, 1.0 - m - r));
+    if x < m || x > 1.0 - m || y < m || y > 1.0 - m || (x - cx).hypot(y - cy) > r {
+        return [0.0; 4];
+    }
+    let gap = 0.012;
+    for (i, t) in tiles {
+        if x > t.x + gap && x < t.x + t.w - gap && y > t.y + gap && y < t.y + t.h - gap {
+            let c = COLORS[*i % COLORS.len()];
+            return [c[0] as f64, c[1] as f64, c[2] as f64, 255.0];
+        }
+    }
+    [0x26 as f64, 0x26 as f64, 0x2a as f64, 255.0]
+}
+
+fn icon_rgba(px: u32) -> Vec<u8> {
+    // inset enough that no tile corner reaches the rounded corners
+    let inner = Rect::new(0.1 + 0.06, 0.1 + 0.06, 0.8 - 0.12, 0.8 - 0.12);
+    let tiles = squarify(&[40, 24, 14, 10, 7, 5], inner);
+    let ss = 4; // 4x4 supersampling for smooth edges
+    let mut out = Vec::with_capacity((px * px * 4) as usize);
+    for py in 0..px {
+        for pxx in 0..px {
+            let mut acc = [0.0; 4];
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let x = (pxx as f64 + (sx as f64 + 0.5) / ss as f64) / px as f64;
+                    let y = (py as f64 + (sy as f64 + 0.5) / ss as f64) / px as f64;
+                    let p = pixel(x, y, &tiles);
+                    let a = p[3] / 255.0;
+                    for k in 0..3 {
+                        acc[k] += p[k] * a; // premultiplied
+                    }
+                    acc[3] += p[3];
+                }
+            }
+            let n = (ss * ss) as f64;
+            let a = acc[3] / n;
+            for k in 0..3 {
+                out.push(if a > 0.0 { (acc[k] / n / (a / 255.0)).round().min(255.0) as u8 } else { 0 });
+            }
+            out.push(a.round() as u8);
+        }
+    }
+    out
+}
+
+/// `icns` container: magic, total length, then (type, length, PNG) entries.
+fn icns() -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    for (ty, px) in [(b"ic07", 128u32), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)] {
+        let png = png_bytes(px)?;
+        body.extend_from_slice(ty);
+        body.extend_from_slice(&(png.len() as u32 + 8).to_be_bytes());
+        body.extend_from_slice(&png);
+    }
+    let mut out = b"icns".to_vec();
+    out.extend_from_slice(&(body.len() as u32 + 8).to_be_bytes());
+    out.extend(body);
+    Ok(out)
+}
+
+fn png_bytes(px: u32) -> Result<Vec<u8>, String> {
+    let mut v = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut v, px, px);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&icon_rgba(px)).map_err(|e| e.to_string())?;
+    }
+    Ok(v)
+}
+
+fn write_png(path: &Path, px: u32) -> Result<(), String> {
+    let f = fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), px, px);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(&icon_rgba(px)).map_err(|e| e.to_string())
+}

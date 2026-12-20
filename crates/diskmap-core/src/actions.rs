@@ -1,0 +1,129 @@
+//! Actions the page can ask for. The page sends an id and the snapshot
+//! generation, never a path; Rust looks the path up and checks it.
+//! This module only plans; the binary runs the plan.
+
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::model::Model;
+
+pub const MAX_MSG: usize = 4096;
+
+/// Terminal apps a folder may be opened in, by bundle id.
+pub const TERMINALS: [&str; 3] = ["com.apple.Terminal", "com.googlecode.iterm2", "com.cmuxterm.app"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    Terminal,
+    Finder,
+    CopyPath,
+    CopyCd,
+    CspViolation,
+    /// Measure one folder again with a smaller cut (the app runs it).
+    MeasureDeeper,
+    // app commands, no id
+    Measure,
+    Cancel,
+    RevealSnapshots,
+    OpenFda,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Msg {
+    pub act: Act,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub snap: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+pub fn parse(raw: &str) -> Result<Msg, String> {
+    if raw.len() > MAX_MSG {
+        return Err("message too long".into());
+    }
+    serde_json::from_str(raw).map_err(|e| format!("bad message: {e}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Run `/usr/bin/open` with these arguments (no shell).
+    Open(Vec<OsString>),
+    /// Put these bytes on the clipboard.
+    Copy(Vec<u8>),
+}
+
+pub const OPEN: &str = "/usr/bin/open";
+
+/// Quote for zsh/sh: single quotes, `'` becomes `'\''`.
+pub fn sh_quote(p: &Path) -> Vec<u8> {
+    let mut v = vec![b'\''];
+    for &b in p.as_os_str().as_bytes() {
+        if b == b'\'' {
+            v.extend_from_slice(b"'\\''");
+        } else {
+            v.push(b);
+        }
+    }
+    v.push(b'\'');
+    v
+}
+
+/// Check a request to measure a folder deeper: a current id of a tree folder
+/// in the home folder that is still a real folder (not a symlink).
+pub fn deeper_target(m: &Model, msg: &Msg) -> Result<std::path::PathBuf, String> {
+    if msg.snap != m.generation() {
+        return Err("the snapshot changed: reload".into());
+    }
+    let Some(crate::model::Id::Node(i)) = m.parse_id(&msg.id) else { return Err("unknown item".into()) };
+    if !m.can_deepen(i) {
+        return Err("only folders in the home folder can be measured deeper".into());
+    }
+    let path = m.nodes[i].target.as_ref().ok_or("unknown item")?.path.clone();
+    if !path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err("refused: not a plain absolute path".into());
+    }
+    let md = std::fs::symlink_metadata(&path).map_err(|_| "it no longer exists")?;
+    if !md.is_dir() {
+        return Err("it is no longer a folder".into());
+    }
+    Ok(path)
+}
+
+/// Check an action on a node or candidate and say what to run.
+pub fn plan(m: &Model, msg: &Msg, terminal: &str) -> Result<Plan, String> {
+    if msg.snap != m.generation() {
+        return Err("the snapshot changed: reload".into());
+    }
+    let t = m.target(&msg.id).ok_or("unknown item")?;
+    let path = t.path;
+    let bytes = path.as_os_str().as_bytes();
+    if !path.is_absolute() || bytes.contains(&0) || path.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err("refused: not a plain absolute path".into());
+    }
+    let md = std::fs::symlink_metadata(&path).map_err(|_| "it no longer exists")?;
+    // A terminal is only ever given a folder: given a file, it may run it.
+    let folder = if md.is_dir() { path.clone() } else { path.parent().ok_or("no parent folder")?.to_path_buf() };
+    match msg.act {
+        Act::Terminal => {
+            if !TERMINALS.contains(&terminal) {
+                return Err("terminal app not allowed".into());
+            }
+            Ok(Plan::Open(vec!["-b".into(), terminal.into(), folder.into_os_string()]))
+        }
+        Act::Finder => Ok(Plan::Open(vec!["-R".into(), path.into_os_string()])),
+        Act::CopyPath => Ok(Plan::Copy(bytes.to_vec())),
+        Act::CopyCd => {
+            let mut v = b"cd ".to_vec();
+            v.extend(sh_quote(&folder));
+            Ok(Plan::Copy(v))
+        }
+        _ => Err("not an item action".into()),
+    }
+}

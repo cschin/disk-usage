@@ -1,0 +1,68 @@
+# Disk Map
+
+Where the space on this Mac goes: a native macOS app, written in Rust, that measures your home folder and shows it as
+a treemap you can zoom into. It points out likely cleanup candidates (build output, caches, downloaded models, VM disk
+images) but **never deletes or changes anything**.
+
+Status: early prototype (0.1.0), macOS only, not notarized. See [`docs/usage.md`](docs/usage.md) for how to use it and
+[`docs/design.md`](docs/design.md) for the design.
+
+## What it does
+
+- **Measures** the home folder the way `du -x` does: allocated blocks, hard links counted once, symlinks not followed,
+  one device only. iCloud / File Provider folders (`~/Library/CloudStorage`, `~/Library/Mobile Documents`) are skipped,
+  so nothing gets downloaded. Folders it cannot read are listed, not silently dropped.
+- **Shows** a treemap of everything of 1 GiB or more, at any depth. Single-subfolder chains collapse into one tile.
+  Every view is laid out in Rust ahead of time; the page only swaps in ready-made HTML.
+- **Finds cleanup candidates** by general rules (Cargo `target/`, `CACHEDIR.TAG`, `node_modules` and similar caches,
+  `~/.cache`, `~/Library/Caches`, model stores, `~/Downloads`, partial downloads, VM images). A rule says what
+  something usually is, not that you no longer need it.
+- **Helps you act yourself:** right-click a tile to open Terminal there, show it in Finder, copy its path, or measure that folder
+  again in more detail ("Measure deeper here").
+
+## Build and run
+
+Needs macOS (Apple Silicon tested) and a Rust toolchain.
+
+```sh
+cargo test --workspace          # unit and known-answer tests
+cargo xtask bundle              # builds target/bundle/Disk Map.app (signed ad hoc)
+open "target/bundle/Disk Map.app"
+```
+
+Command line, without the window:
+
+```sh
+cargo run --release -p diskmap -- measure --min-size 500M
+cargo run --release -p diskmap -- --help
+```
+
+## Privacy and security
+
+- Everything stays on this Mac. The app makes no network connections.
+- Snapshots (which list your folder names and sizes) are saved in
+  `~/Library/Application Support/Disk Map/snapshots/`, never in this repository.
+- The page runs under a strict Content Security Policy (no inline script or style, no eval). It never sends a path:
+  actions carry a node id that Rust looks up and checks, and programs are started with `/usr/bin/open` without a shell.
+- To see `~/Library` fully, grant the app Full Disk Access in System Settings › Privacy & Security. With an ad hoc
+  signature macOS may forget that grant after each rebuild; sign with a stable identity (`--sign` / `DISKMAP_SIGN_ID`).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `crates/diskmap-core` | Measuring, candidate rules, treemap layout, snapshot format, page rendering (maud), request handler, action checks |
+| `crates/diskmap` | The app (wry + tao) and the command line (lexopt) |
+| `xtask` | `cargo xtask bundle`: `Info.plist`, icon drawn in Rust, code signature |
+| `docs/` | Usage guide; design document (a working draft: it also plans parts not built yet) |
+| `tools/grant-access.sh` | Fetches crates and vendor files for an offline development sandbox |
+| `archive/python` | The retired Python version, kept for reference; nothing depends on it |
+
+## Not yet done
+
+The local web server (`diskmap serve`), a native menu bar, cleanup-script suggestions,
+and notarized distribution.
+
+## Licence
+
+MIT (declared in `Cargo.toml`).

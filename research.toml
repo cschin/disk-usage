@@ -1,0 +1,34 @@
+# What each file of the project is. The workbench reads this; keep it in git so the team shares it.
+#   artifact: what the work produces that a person looks at (figures, tables, the note, PDFs)
+#   asset:    what the work reads or builds on and must keep (input data, references, code, configs, the bibliography)
+#   scratch:  whatever git ignores (.gitignore), such as the scratch/ folder; not kept
+# A pattern matches the whole path from the project's root: `*` within one folder, `**` across folders, `?` one
+# character (so `*.pdf` is a PDF at the root, `**/*.pdf` one anywhere). The longest matching pattern wins, and a file
+# named under [files.sorted] wins over every pattern. A file no rule covers is shown in the page to sort.
+
+# What kind of study this is, for the modules made for one kind (`studies` in a module's MODULE.toml, such as "locus":
+# a complex locus read across many assembled haplotypes): such a module is in force only when this names its kind;
+# a module for any study always is. `strata modules DIR` lists the ones not in force, and why.
+[study]
+kinds = ["coding"]
+
+[files]
+artifact = ["note/**", "figures/**", "results/**", "tables/**"]
+asset = ["data/**", "refs/**", "papers/**", "scripts/**", "src/**", "**/*.bib", "research.toml", ".gitignore", "requirements.in", "requirements.lock"]
+
+# Files sorted one by one in the page: the researcher's choices.
+[files.sorted]
+
+[harness]
+profile = "coding"
+
+# Folders and files no command may change: read-only to every command the agent runs and every program it starts, so
+# none can delete, move or overwrite them (the agent's outputs go elsewhere). While any is named, research.toml itself
+# is read-only to commands too, so the list cannot be undone from inside.
+# [protect]
+# paths = ["papers", "data"]
+
+# The most the workbench's viewer reads of a file, in MB (128 when not set; 1 to 4096); a page, figure or PDF past it
+# is not shown. `strata web` reads it when it starts.
+# [viewer]
+# max_mb = 128
