@@ -2,6 +2,8 @@
 
 mod app;
 mod store;
+#[cfg(feature = "web")]
+mod web;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -18,6 +20,11 @@ Disk Map: where the space on this Mac goes. It never deletes anything.
 Usage:
   diskmap                       open the app
   diskmap measure [OPTIONS]     measure the home folder and save a snapshot
+  diskmap serve [--snapshot FILE]
+                                show the map in your browser, served on
+                                127.0.0.1 only (this Mac); prints a link with
+                                a one-time key. There is no option to serve
+                                other machines.
   diskmap --help                show this help
   diskmap --version             show the version
 
@@ -27,6 +34,9 @@ Options for measure:
   --depth N         keep at most N levels below the home folder (default: no limit)
   --min-size SIZE   smallest item kept in the map, e.g. 1G, 500M (default: 1G);
                     smaller items are shown together as \"(smaller items)\"
+
+Options for serve:
+  --snapshot FILE   the snapshot to show (default: the newest saved one)
 ";
 
 #[derive(Debug, PartialEq, Default)]
@@ -40,6 +50,7 @@ struct MeasureArgs {
 enum Cmd {
     App,
     Measure(MeasureArgs),
+    Serve { snapshot: Option<PathBuf> },
     Help,
     Version,
 }
@@ -53,6 +64,11 @@ fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cmd, Stri
             Long("help") | Short('h') => return Ok(Cmd::Help),
             Long("version") => return Ok(Cmd::Version),
             Value(v) if cmd == Cmd::App && v == "measure" => cmd = Cmd::Measure(MeasureArgs::default()),
+            Value(v) if cmd == Cmd::App && v == "serve" => cmd = Cmd::Serve { snapshot: None },
+            Long("snapshot") if matches!(cmd, Cmd::Serve { .. }) => {
+                let v = p.value().map_err(|e| e.to_string())?;
+                cmd = Cmd::Serve { snapshot: Some(v.into()) };
+            }
             Long("out") if matches!(cmd, Cmd::Measure(_)) => {
                 let v = p.value().map_err(|e| e.to_string())?;
                 if let Cmd::Measure(a) = &mut cmd {
@@ -99,6 +115,10 @@ fn main() {
             Ok(())
         }
         Ok(Cmd::Measure(a)) => measure(a),
+        #[cfg(feature = "web")]
+        Ok(Cmd::Serve { snapshot }) => web::run(snapshot),
+        #[cfg(not(feature = "web"))]
+        Ok(Cmd::Serve { .. }) => Err("this build has no web server (built without the `web` feature)".into()),
         Ok(Cmd::App) => app::run(),
         Err(e) => Err(e),
     };
@@ -176,7 +196,13 @@ mod tests {
         assert_eq!(p(&["--help"]), Ok(Cmd::Help));
         assert_eq!(p(&["--version"]), Ok(Cmd::Version));
         assert!(p(&["--out", "x"]).is_err(), "--out only after measure");
-        assert!(p(&["serve"]).is_err(), "not built yet");
+        assert_eq!(p(&["serve"]), Ok(Cmd::Serve { snapshot: None }));
+        assert_eq!(p(&["serve", "--snapshot", "s.json"]), Ok(Cmd::Serve { snapshot: Some("s.json".into()) }));
+        // local only: no option can change the address or port
+        for bad in ["--host", "--bind", "--port", "--address", "--listen", "--addr"] {
+            assert!(p(&["serve", bad, "0.0.0.0"]).is_err(), "{bad}");
+        }
+        assert!(p(&["--snapshot", "x"]).is_err(), "--snapshot only after serve");
         assert!(p(&["measure", "--bogus"]).is_err());
         assert!(p(&["measure", "--out"]).is_err());
     }
@@ -184,7 +210,7 @@ mod tests {
     /// Every option and command the parser accepts appears in --help.
     #[test]
     fn help_lists_everything_the_parser_accepts() {
-        for word in ["measure", "--out", "--depth", "--min-size", "--help", "--version"] {
+        for word in ["measure", "--out", "--depth", "--min-size", "serve", "--snapshot", "--help", "--version"] {
             assert!(HELP.contains(word), "{word} missing from --help");
         }
     }

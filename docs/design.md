@@ -61,7 +61,7 @@ docs/design.md            this file
 |---|---|
 | `diskmap` (no argument, or launched from Finder) | Opens the app. |
 | `diskmap measure [--out FILE]` | Measures and writes a snapshot. |
-| `diskmap serve [SNAPSHOT] [--terminal BUNDLE_ID] [--no-browser]` | Local web server. |
+| `diskmap serve [--snapshot FILE]` | Local web server, 127.0.0.1 only. No option changes the address or port. |
 
 ## 4. Measuring (`walk`, `rules`)
 
@@ -215,11 +215,15 @@ Kept from today's page: header and totals, the treemap with zoom and breadcrumb,
 
 ### Web transport (axum)
 
-- Binds 127.0.0.1 on a random port.
-- Host must be `127.0.0.1:PORT` or `localhost:PORT`. Origin, when present, must match.
-- Key: 24 random bytes, URL-safe. `GET /?k=KEY` sets an `HttpOnly; SameSite=Strict; Path=/` cookie and redirects to `/`. Every later request needs the cookie, compared in constant time.
-- `POST /act` also needs the header `X-DU: 1` and a JSON body of at most 4 KiB, of the same shape as IPC.
-- Prints the address and opens the browser, unless `--no-browser`.
+Built (`crates/diskmap/src/web.rs`, gate in `crates/diskmap-core/src/web.rs`). **Local only, by decision:** it will never serve other machines.
+
+- Binds `127.0.0.1:0` (constant `BIND`); there is no `--host`/`--bind`/`--port` option, and a test checks the parser refuses them. No IPv6.
+- Every request's peer address must be loopback (403 otherwise), behind the bind as a second check.
+- Host must be `127.0.0.1:PORT` or `localhost:PORT` (421 otherwise; blocks DNS rebinding). Origin, when present, must match.
+- Key: 16 random bytes from `/dev/urandom`, hex (no fallback). `GET /?k=KEY` sets an `HttpOnly; SameSite=Strict; Path=/` cookie and redirects (303) to `/`. Every later request, assets included, needs the cookie, compared in constant time. The key is never written into the page.
+- `POST /act` also needs `X-DU: 1`, a matching Origin, and a JSON body of at most 4 KiB, of the same shape as IPC. Only `terminal`, `finder`, `copy_path`, `copy_cd` and `csp_violation` are accepted; measuring is app-only (400).
+- Prints the link; it does not open a browser (the link holds the key, and `open URL` would put it in the process list).
+- The terminal is Terminal (`com.apple.Terminal`); a `--terminal` option is not built.
 
 ## 9. The app (`app.rs`) and the bundle (`xtask`)
 

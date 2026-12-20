@@ -24,6 +24,10 @@ pub struct Resp {
     pub body: Vec<u8>,
 }
 
+pub fn resp_with(status: u16, ctype: &str, body: impl Into<Vec<u8>>) -> Resp {
+    resp(status, ctype, body)
+}
+
 fn resp(status: u16, ctype: &str, body: impl Into<Vec<u8>>) -> Resp {
     Resp {
         status,
@@ -40,7 +44,7 @@ fn resp(status: u16, ctype: &str, body: impl Into<Vec<u8>>) -> Resp {
 
 const HTML: &str = "text/html; charset=utf-8";
 
-fn text(status: u16, msg: &str) -> Resp {
+pub fn text(status: u16, msg: &str) -> Resp {
     resp(status, "text/plain; charset=utf-8", msg.as_bytes())
 }
 

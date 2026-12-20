@@ -36,10 +36,18 @@ System Settings › Privacy & Security, then measure again.
 The binary inside the bundle (`Disk Map.app/Contents/MacOS/diskmap`), or `cargo run --release -p diskmap --`:
 
 ```
-diskmap                       open the app
-diskmap measure [OPTIONS]     measure the home folder and save a snapshot
-diskmap --help                show this help
-diskmap --version             show the version
+Disk Map: where the space on this Mac goes. It never deletes anything.
+
+Usage:
+  diskmap                       open the app
+  diskmap measure [OPTIONS]     measure the home folder and save a snapshot
+  diskmap serve [--snapshot FILE]
+                                show the map in your browser, served on
+                                127.0.0.1 only (this Mac); prints a link with
+                                a one-time key. There is no option to serve
+                                other machines.
+  diskmap --help                show this help
+  diskmap --version             show the version
 
 Options for measure:
   --out FILE        where to write the snapshot
@@ -47,6 +55,9 @@ Options for measure:
   --depth N         keep at most N levels below the home folder (default: no limit)
   --min-size SIZE   smallest item kept in the map, e.g. 1G, 500M (default: 1G);
                     smaller items are shown together as "(smaller items)"
+
+Options for serve:
+  --snapshot FILE   the snapshot to show (default: the newest saved one)
 ```
 
 Example: `diskmap measure --min-size 500M --out /tmp/home.json`.
@@ -56,3 +67,16 @@ Snapshots are JSON (`schema_version` 2). They contain your folder names and size
 ## What it will not do
 
 Delete, move or change your files. It only writes its own snapshots.
+
+## In your browser (`diskmap serve`)
+
+```sh
+diskmap serve                         # the newest saved snapshot
+diskmap serve --snapshot home.json    # a given one
+```
+
+It prints a link such as `http://127.0.0.1:50188/?k=…`. Open it in your browser on this Mac; Ctrl-C stops the server.
+
+- It listens on 127.0.0.1 only, on a random port. No option can make it serve other machines.
+- The key in the link is swapped for a cookie on first visit. Without it every request is refused (403).
+- Right-click actions work as in the app (Terminal, Finder, copy). Measuring is only in the app.

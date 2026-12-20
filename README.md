@@ -34,12 +34,14 @@ Command line, without the window:
 
 ```sh
 cargo run --release -p diskmap -- measure --min-size 500M
+cargo run --release -p diskmap -- serve     # the map in your browser, this Mac only
 cargo run --release -p diskmap -- --help
 ```
 
 ## Privacy and security
 
-- Everything stays on this Mac. The app makes no network connections.
+- Everything stays on this Mac. The app makes no network connections. `diskmap serve` listens on 127.0.0.1
+  only (there is no option to change that), checks Host and Origin, and needs the one-time key from the link it prints.
 - Snapshots (which list your folder names and sizes) are saved in
   `~/Library/Application Support/Disk Map/snapshots/`, never in this repository.
 - The page runs under a strict Content Security Policy (no inline script or style, no eval). It never sends a path:
@@ -52,7 +54,7 @@ cargo run --release -p diskmap -- --help
 | Path | What |
 |---|---|
 | `crates/diskmap-core` | Measuring, candidate rules, treemap layout, snapshot format, page rendering (maud), request handler, action checks |
-| `crates/diskmap` | The app (wry + tao) and the command line (lexopt) |
+| `crates/diskmap` | The app (wry + tao), the command line (lexopt) and the local web server (axum) |
 | `xtask` | `cargo xtask bundle`: `Info.plist`, icon drawn in Rust, code signature |
 | `docs/` | Usage guide; design document (a working draft: it also plans parts not built yet) |
 | `tools/grant-access.sh` | Fetches crates and vendor files for an offline development sandbox |
@@ -60,9 +62,8 @@ cargo run --release -p diskmap -- --help
 
 ## Not yet done
 
-The local web server (`diskmap serve`), a native menu bar, cleanup-script suggestions,
-and notarized distribution.
+A native menu bar, cleanup-script suggestions, and notarized distribution.
 
 ## Licence
 
-MIT (declared in `Cargo.toml`).
+MIT, see `LICENSE`.

@@ -11,6 +11,7 @@ pub mod render;
 pub mod rules;
 pub mod snapshot;
 pub mod walk;
+pub mod web;
 
 pub const GIB: u64 = 1 << 30;
 pub const MIB: u64 = 1 << 20;
