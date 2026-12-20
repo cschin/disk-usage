@@ -157,7 +157,8 @@ pub fn web_plan(m: Option<&Model>, body: &[u8], terminal: &str) -> Result<WebAct
     // A fixed message: serde's error text can quote the request back.
     let msg: Msg = actions::parse(raw).map_err(|_| "bad message".to_string())?;
     match msg.act {
-        Act::CspViolation => Ok(WebAct::Log(msg.detail.chars().take(300).collect())),
+        Act::CspViolation => Ok(WebAct::Log(format!("CSP violation: {}", msg.detail.chars().take(300).collect::<String>()))),
+        Act::JsError => Ok(WebAct::Log(format!("page error: {}", msg.detail.chars().take(300).collect::<String>()))),
         Act::Terminal | Act::Finder | Act::CopyPath | Act::CopyCd => {
             let m = m.ok_or("no snapshot: reload")?;
             actions::plan(m, &msg, terminal).map(WebAct::Run)

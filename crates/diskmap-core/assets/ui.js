@@ -20,6 +20,11 @@
   document.addEventListener("securitypolicyviolation", (e) => {
     send({ act: "csp_violation", detail: String(e.violatedDirective + " " + e.blockedURI).slice(0, 300) });
   });
+  // Script errors go to Rust's log too (stderr), so a broken page is visible.
+  const jsError = (what) => send({ act: "js_error", detail: String(what).slice(0, 300) });
+  window.addEventListener("error", (e) => jsError(e.message + " @" + e.lineno));
+  window.addEventListener("unhandledrejection", (e) => jsError(e.reason));
+  document.addEventListener("htmx:error", (e) => jsError("htmx: " + (e.detail && e.detail.error)));
 
   let toastTimer = 0;
   function toast(text) {
@@ -47,6 +52,12 @@
   }
 
   document.addEventListener("click", (e) => {
+    const mb = e.target.closest("[data-menu]");
+    if (mb) {
+      const r = mb.getBoundingClientRect();
+      openMenu(mb, r.left, r.bottom + 4);
+      return;
+    }
     const cmd = e.target.closest("[data-cmd]");
     if (cmd) { send({ act: cmd.dataset.cmd }); return; }
     const item = e.target.closest("#menu [data-act]");
@@ -58,6 +69,8 @@
     if (e.key !== "Escape") return;
     const m = $("menu");
     if (m && !m.hidden) { hideMenu(); return; }
+    const u = $("up");
+    if (u && !u.disabled) { u.click(); return; }
     const v = document.querySelector("#map .view");
     if (v && v.dataset.up) up(v.dataset.up);
   });
@@ -74,6 +87,9 @@
     const el = e.target.closest("[data-acts]");
     if (!el) return;
     e.preventDefault();
+    openMenu(el, e.clientX, e.clientY);
+  });
+  function openMenu(el, cx, cy) {
     const m = $("menu");
     m.replaceChildren();
     for (const a of el.dataset.acts.split(" ")) {
@@ -86,11 +102,11 @@
       m.append(b);
     }
     m.hidden = false;
-    const x = Math.min(e.clientX, innerWidth - m.offsetWidth - 8);
-    const y = Math.min(e.clientY, innerHeight - m.offsetHeight - 8);
+    const x = Math.max(8, Math.min(cx, innerWidth - m.offsetWidth - 8));
+    const y = Math.max(8, Math.min(cy, innerHeight - m.offsetHeight - 8));
     m.style.left = x + "px";
     m.style.top = y + "px";
-  });
+  }
 
   // Tooltip.
   document.addEventListener("mousemove", (e) => {

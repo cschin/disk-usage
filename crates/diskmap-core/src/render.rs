@@ -130,7 +130,16 @@ fn tile(m: &Model, id: usize, nested: bool) -> Markup {
 
 fn crumbs(m: &Model, view: usize) -> Markup {
     let chain = m.chain(view);
+    let up = m.up(view).map(|p| format!("n{p}"));
+    let here = acts(m, view);
     html! {
+        // Up does what Esc does; ui.js presses it on Esc.
+        @if let Some(u) = &up {
+            button.up id="up" type="button" title="Up one level (Esc)" data-zoom=(u)
+                hx-get=(view_url(m, u)) hx-target="#map" hx-swap="innerHTML" hx-trigger="click consume" { "\u{2191} Up" }
+        } @else {
+            button.up id="up" type="button" title="Already at the top" disabled { "\u{2191} Up" }
+        }
         @for (i, &c) in chain.iter().enumerate() {
             @if i > 0 { span.sep { "\u{203a}" } }
             @if i + 1 == chain.len() {
@@ -145,6 +154,10 @@ fn crumbs(m: &Model, view: usize) -> Markup {
                 button.crumb type="button" data-zoom=(z) data-id=(format!("n{c}")) data-acts=[acts(m, c)]
                     hx-get=(view_url(m, &z)) hx-target="#map" hx-swap="innerHTML" hx-trigger="click consume" { (m.nodes[c].name) }
             }
+        }
+        // The same menu as right-click, for the folder on screen.
+        @if let Some(a) = here {
+            button.acts type="button" title="Actions for this folder" data-menu="1" data-id=(format!("n{view}")) data-acts=(a) { "Actions \u{25be}" }
         }
     }
 }

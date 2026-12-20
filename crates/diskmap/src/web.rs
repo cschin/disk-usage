@@ -95,7 +95,7 @@ async fn any(State(s): State<Arc<Srv>>, ConnectInfo(peer): ConnectInfo<SocketAdd
             let Ok(bytes) = to_bytes(body, MAX_MSG).await else { return to_response(act_reply(413, "message too long")) };
             let r = match web_plan(s.model.as_deref(), &bytes, TERMINAL) {
                 Ok(WebAct::Log(d)) => {
-                    eprintln!("diskmap: CSP violation: {}", d.escape_debug());
+                    eprintln!("diskmap: {}", d.escape_debug());
                     act_reply(204, "")
                 }
                 Ok(WebAct::Run(Plan::Open(args))) => {

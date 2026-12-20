@@ -120,6 +120,8 @@ pub fn run() -> Result<(), String> {
         .with_url(START)
         .build(&window)
         .map_err(|e| e.to_string())?;
+    // Keys (Esc) go to the page from the start, without a first click.
+    let _ = webview.focus();
 
     let cancel = Arc::new(AtomicBool::new(false));
     let mut measuring = false;
@@ -145,6 +147,7 @@ pub fn run() -> Result<(), String> {
                 };
                 match msg.act {
                     Act::CspViolation => eprintln!("diskmap: CSP violation: {}", msg.detail.escape_debug()),
+                    Act::JsError => eprintln!("diskmap: page error: {}", msg.detail.escape_debug()),
                     Act::Cancel => cancel.store(true, Ordering::Relaxed),
                     Act::OpenFda => spawn(OPEN, vec![FDA.into()]),
                     Act::RevealSnapshots => {

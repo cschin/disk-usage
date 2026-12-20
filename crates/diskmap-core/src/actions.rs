@@ -23,6 +23,8 @@ pub enum Act {
     CopyPath,
     CopyCd,
     CspViolation,
+    /// A script error on the page: logged, never acted on.
+    JsError,
     /// Measure one folder again with a smaller cut (the app runs it).
     MeasureDeeper,
     // app commands, no id

@@ -183,6 +183,36 @@ fn every_response_has_the_security_headers() {
     assert_eq!(get(None, "/view/n0", "snap=x").status, 409);
 }
 
+/// Every view's breadcrumb has a visible Up button (Esc presses it) that goes
+/// where `Model::up` says, disabled at the top, and an Actions button for the
+/// folder on screen whenever that folder has actions.
+#[test]
+fn breadcrumb_has_up_and_actions_buttons() {
+    let h = Home::new("up");
+    let m = Model::new(snapshot(&h.0));
+    let q = format!("snap={}", m.generation());
+    let mut checked = 0;
+    for v in (0..m.nodes.len()).filter(|&i| m.nodes[i].zoomable() && m.view_of(i) == i) {
+        let frag = String::from_utf8(get(Some(&m), &format!("/view/n{v}"), &q).body).unwrap();
+        let crumbs = &frag[frag.find("id=\"crumbs\"").expect("breadcrumb in every view")..];
+        let up_tag = &crumbs[crumbs.find("id=\"up\"").expect("an Up button in every breadcrumb")..];
+        let up_tag = &up_tag[..up_tag.find('>').unwrap()];
+        match m.up(v) {
+            Some(p) => assert!(up_tag.contains(&format!("hx-get=\"/view/n{p}?{q}\"")), "view n{v}: {up_tag}"),
+            None => assert!(up_tag.contains("disabled") && !up_tag.contains("hx-get"), "top view: {up_tag}"),
+        }
+        let has_menu = crumbs.contains("data-menu=\"1\"");
+        let acts_here = m.nodes[v].target.is_some();
+        assert_eq!(has_menu, acts_here, "view n{v}: Actions button only where actions exist");
+        if has_menu {
+            let b = &crumbs[crumbs.find("data-menu=\"1\"").unwrap()..];
+            assert!(b[..b.find('>').unwrap()].contains(&format!("data-id=\"n{v}\"")), "menu acts on the folder shown");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 2, "top and at least one folder view");
+}
+
 /// htmx is used narrowly: every element that fetches a view carries its own
 /// hx-get, hx-target and hx-swap (nothing inherited), fetches only a
 /// `/view/` URL of the current snapshot, and no attribute that runs code,

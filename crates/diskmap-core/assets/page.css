@@ -20,8 +20,13 @@ header { display: grid; gap: 6px; margin-bottom: 10px; }
 button { font: inherit; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 
-#crumbs { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin: 6px 0; }
-#crumbs .crumb { border: 0; padding: 0; color: #0a64d8; }
+#crumbs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0 6px; padding: 5px 8px;
+          border: 1px solid var(--line); border-radius: 6px; font-size: 15px; }
+#crumbs .crumb { border: 0; padding: 0; color: #0a64d8; font-weight: 500; }
+#crumbs .crumb:hover { text-decoration: underline; }
+#crumbs .here { font-weight: 600; }
+#crumbs .up { margin-right: 6px; }
+#crumbs .acts { margin-left: auto; }
 #crumbs .sep, #crumbs small { color: var(--mut); }
 
 #map { position: relative; width: 100%; aspect-ratio: 1200 / 560; background: #333; border-radius: 4px; overflow: hidden; }
