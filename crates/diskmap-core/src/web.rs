@@ -4,12 +4,14 @@
 //! - the peer must be a loopback address;
 //! - Host must be `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding);
 //! - Origin, when sent, must be this server; actions must send it;
-//! - the key from the printed link is swapped once for an HttpOnly,
-//!   SameSite=Strict cookie, and every later request must carry that cookie;
+//! - the key from the printed link works once: it is swapped for a separate
+//!   random session token in an HttpOnly, SameSite=Strict cookie named for
+//!   this port, and every later request must carry that cookie;
 //! - actions are `POST /act` with the `X-DU: 1` header (blocks plain-form CSRF).
 
 use std::io::Read;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::actions::{self, Act, Msg, Plan};
 use crate::handler::{query_get, resp_with, text, Resp};
@@ -18,6 +20,10 @@ use crate::model::Model;
 /// The only address the server ever listens on: loopback, any free port.
 pub const BIND: ([u8; 4], u16) = ([127, 0, 0, 1], 0);
 
+/// Cookie name prefix; the full name is `du_k_<port>`, so two servers never
+/// overwrite each other's cookie. Browsers still send it to every port on
+/// 127.0.0.1; that is why it holds a session token (never the printed key)
+/// that dies with the server.
 pub const COOKIE: &str = "du_k";
 
 /// A fresh 128-bit key, hex. Fails rather than fall back to a guessable value.
@@ -34,10 +40,14 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Gate {
     pub port: u16,
+    /// The one-time key in the printed link.
     pub key: String,
+    /// The session token the cookie carries; never equal to the key.
+    session: String,
+    used: AtomicBool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +77,19 @@ fn cookie_get<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
 }
 
 impl Gate {
+    pub fn new(port: u16) -> Result<Gate, String> {
+        Ok(Gate { port, key: random_key()?, session: random_key()?, used: AtomicBool::new(false) })
+    }
+
+    #[doc(hidden)]
+    pub fn with_keys(port: u16, key: &str, session: &str) -> Gate {
+        Gate { port, key: key.into(), session: session.into(), used: AtomicBool::new(false) }
+    }
+
+    pub fn cookie_name(&self) -> String {
+        format!("{COOKIE}_{}", self.port)
+    }
+
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/?k={}", self.port, self.key)
     }
@@ -90,17 +113,21 @@ impl Gate {
         if r.origin.is_some_and(|o| !self.origin_ok(o)) {
             return deny(403, "wrong origin");
         }
-        // The printed link: swap the key for a cookie, then drop it from the URL.
+        // The printed link: swap the key, once, for a session cookie, then drop it from the URL.
         if let Some(k) = query_get(r.query, "k") {
             if r.method != "GET" || r.path != "/" || !ct_eq(k.as_bytes(), self.key.as_bytes()) {
                 return deny(403, "wrong key: open the link printed by diskmap serve");
             }
+            if self.used.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                return deny(403, "this link was already used: restart diskmap serve for a new one");
+            }
             let mut resp = text(303, "see /");
             resp.headers.push(("Location", "/".into()));
-            resp.headers.push(("Set-Cookie", format!("{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict", self.key)));
+            resp.headers.push(("Set-Cookie", format!("{}={}; Path=/; HttpOnly; SameSite=Strict", self.cookie_name(), self.session)));
             return Decision::Respond(resp);
         }
-        let has_key = r.cookie.and_then(|c| cookie_get(c, COOKIE)).is_some_and(|v| ct_eq(v.as_bytes(), self.key.as_bytes()));
+        let name = self.cookie_name();
+        let has_key = r.cookie.and_then(|c| cookie_get(c, &name)).is_some_and(|v| ct_eq(v.as_bytes(), self.session.as_bytes()));
         if !has_key {
             return deny(403, "no key: open the link printed by diskmap serve");
         }
@@ -127,7 +154,8 @@ pub enum WebAct {
 
 pub fn web_plan(m: Option<&Model>, body: &[u8], terminal: &str) -> Result<WebAct, String> {
     let raw = std::str::from_utf8(body).map_err(|_| "bad message: not UTF-8".to_string())?;
-    let msg: Msg = actions::parse(raw)?;
+    // A fixed message: serde's error text can quote the request back.
+    let msg: Msg = actions::parse(raw).map_err(|_| "bad message".to_string())?;
     match msg.act {
         Act::CspViolation => Ok(WebAct::Log(msg.detail.chars().take(300).collect())),
         Act::Terminal | Act::Finder | Act::CopyPath | Act::CopyCd => {
@@ -169,8 +197,8 @@ mod tests {
 
     #[test]
     fn peer_must_be_loopback() {
-        let g = Gate { port: 5000, key: "k1".into() };
-        let c = Some("du_k=k1");
+        let g = Gate::with_keys(5000, "k1", "s1");
+        let c = Some("du_k_5000=s1");
         assert_eq!(g.check(&req("127.0.0.1", "127.0.0.1:5000", c)), Decision::Serve);
         assert_eq!(g.check(&req("::1", "localhost:5000", c)), Decision::Serve);
         for peer in ["192.168.1.5", "10.0.0.2", "8.8.8.8", "fe80::1", "::ffff:192.168.1.5"] {
@@ -188,6 +216,47 @@ mod tests {
         assert_eq!(cookie_get("a=1; du_k=xyz; b=2", COOKIE), Some("xyz"));
         assert_eq!(cookie_get("xdu_k=xyz", COOKIE), None);
         assert_eq!(cookie_get("du_k2=xyz", COOKIE), None);
+    }
+
+    #[test]
+    fn key_works_once_and_is_not_the_session() {
+        let g = Gate::with_keys(5000, "k1", "s1");
+        let mut r = req("127.0.0.1", "127.0.0.1:5000", None);
+        r.query = "k=k1";
+        let Decision::Respond(first) = g.check(&r) else { panic!() };
+        assert_eq!(first.status, 303);
+        let sc = first.headers.iter().find(|(k, _)| *k == "Set-Cookie").unwrap();
+        assert_eq!(sc.1, "du_k_5000=s1; Path=/; HttpOnly; SameSite=Strict");
+        let Decision::Respond(again) = g.check(&r) else { panic!() };
+        assert_eq!(again.status, 403, "the link is single-use");
+        // the key itself is not a valid cookie; nor is the right token under another port's name
+        for c in ["du_k_5000=k1", "du_k=s1", "du_k_5001=s1"] {
+            assert!(matches!(g.check(&req("127.0.0.1", "127.0.0.1:5000", Some(c))), Decision::Respond(x) if x.status == 403), "{c}");
+        }
+        assert_eq!(g.check(&req("127.0.0.1", "127.0.0.1:5000", Some("du_k_5000=s1"))), Decision::Serve);
+        // real gates: key and session differ
+        let g = Gate::new(1).unwrap();
+        assert_ne!(g.key, g.session);
+    }
+
+    #[test]
+    fn hosts_and_origins_match_exactly() {
+        let g = Gate::with_keys(5000, "k1", "s1");
+        let c = Some("du_k_5000=s1");
+        for h in ["LOCALHOST:5000", "localhost.:5000", "127.0.0.1.:5000", "[::1]:5000", "127.0.0.1:05000", "127.0.0.1:5000 ", "0x7f.1:5000"] {
+            assert!(matches!(g.check(&req("127.0.0.1", h, c)), Decision::Respond(x) if x.status == 421), "{h:?}");
+        }
+        for o in ["null", "http://127.0.0.1:5001", "https://127.0.0.1:5000", "http://127.0.0.1:5000/", ""] {
+            let mut r = req("127.0.0.1", "127.0.0.1:5000", c);
+            r.origin = Some(o);
+            assert!(matches!(g.check(&r), Decision::Respond(x) if x.status == 403), "{o:?}");
+        }
+    }
+
+    #[test]
+    fn bad_messages_do_not_echo_input() {
+        let e = web_plan(None, br#"{"act":"<script>evil"}"#, "com.apple.Terminal").unwrap_err();
+        assert_eq!(e, "bad message");
     }
 
     #[test]

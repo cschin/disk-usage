@@ -78,5 +78,5 @@ diskmap serve --snapshot home.json    # a given one
 It prints a link such as `http://127.0.0.1:50188/?k=…`. Open it in your browser on this Mac; Ctrl-C stops the server.
 
 - It listens on 127.0.0.1 only, on a random port. No option can make it serve other machines.
-- The key in the link is swapped for a cookie on first visit. Without it every request is refused (403).
+- The link works once: on first visit its key is swapped for a session cookie. Opening it again, or any request without the cookie, is refused (403). Restart `diskmap serve` for a new link.
 - Right-click actions work as in the app (Terminal, Finder, copy). Measuring is only in the app.

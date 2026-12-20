@@ -19,7 +19,7 @@ use diskmap_core::handler::{handle, Req, Resp};
 use diskmap_core::model::Model;
 use diskmap_core::render::Mode;
 use diskmap_core::snapshot::Snapshot;
-use diskmap_core::web::{act_reply, random_key, web_plan, Decision, Gate, WebAct, WebReq, BIND};
+use diskmap_core::web::{act_reply, web_plan, Decision, Gate, WebAct, WebReq, BIND};
 
 use crate::store;
 
@@ -62,11 +62,29 @@ fn to_response(r: Resp) -> Response {
     for (k, v) in r.headers {
         b = b.header(k, v);
     }
-    b.body(Body::from(r.body)).unwrap_or_else(|_| Response::new(Body::empty()))
+    b.body(Body::from(r.body)).unwrap_or_else(|_| {
+        // Never answer without the security headers, even if building failed.
+        let fallback = act_reply(500, "internal error");
+        let mut resp = Response::new(Body::from(fallback.body));
+        *resp.status_mut() = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+        for (k, v) in fallback.headers {
+            if let Ok(v) = axum::http::HeaderValue::from_str(&v) {
+                resp.headers_mut().insert(k, v);
+            }
+        }
+        resp
+    })
 }
+
+/// Headers the gate reads; a request repeating any of them is refused, so the
+/// gate never checks one copy while something else reads another.
+const SINGLE: [&str; 4] = ["host", "origin", "cookie", "x-du"];
 
 async fn any(State(s): State<Arc<Srv>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    if SINGLE.iter().any(|n| parts.headers.get_all(*n).iter().count() > 1) {
+        return to_response(act_reply(400, "repeated header"));
+    }
     let h = |n: &str| parts.headers.get(n).and_then(|v| v.to_str().ok());
     let (method, path, query) = (parts.method.as_str(), parts.uri.path(), parts.uri.query().unwrap_or(""));
     let wr = WebReq { peer: peer.ip(), method, path, query, host: h("host"), origin: h("origin"), cookie: h("cookie"), x_du: h("x-du") };
@@ -129,7 +147,7 @@ pub fn run(snapshot: Option<PathBuf>) -> Result<(), String> {
     };
     let l = bind()?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
-    let gate = Gate { port, key: random_key()? };
+    let gate = Gate::new(port)?;
     match &path {
         Some(p) => eprintln!("diskmap: serving {}", p.display()),
         None => eprintln!("diskmap: no snapshot yet: run `diskmap measure` or the app first"),
@@ -180,6 +198,7 @@ mod tests {
         home: PathBuf,
         port: u16,
         key: String,
+        session: String,
         gen: String,
         dir_id: String,
         rec: Arc<Recorder>,
@@ -203,14 +222,15 @@ mod tests {
         let gen = model.generation().to_owned();
         let l = bind().unwrap();
         let port = l.local_addr().unwrap().port();
-        let key = random_key().unwrap();
+        let key = diskmap_core::web::random_key().unwrap();
+        let session = diskmap_core::web::random_key().unwrap();
         let rec = Arc::new(Recorder::default());
-        let srv = Arc::new(Srv { gate: Gate { port, key: key.clone() }, model: Some(Arc::new(model)), runner: Arc::new(ArcRec(rec.clone())) });
+        let srv = Arc::new(Srv { gate: Gate::with_keys(port, &key, &session), model: Some(Arc::new(model)), runner: Arc::new(ArcRec(rec.clone())) });
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();
             let _ = rt.block_on(serve_on(l, srv));
         });
-        Fixture { home, port, key, gen, dir_id, rec }
+        Fixture { home, port, key, session, gen, dir_id, rec }
     }
 
     /// One raw HTTP/1.1 request; returns (status, head, body).
@@ -236,7 +256,7 @@ mod tests {
             ("Host", format!("127.0.0.1:{}", self.port))
         }
         fn cookie(&self) -> (&'static str, String) {
-            ("Cookie", format!("other=1; du_k={}", self.key))
+            ("Cookie", format!("other=1; du_k_{}={}", self.port, self.session))
         }
         fn origin(&self) -> (&'static str, String) {
             ("Origin", format!("http://127.0.0.1:{}", self.port))
@@ -264,15 +284,46 @@ mod tests {
         let (st, head, _) = f.get(&format!("/?k={}", f.key), &[]);
         assert_eq!(st, 303);
         assert!(head.contains("location: /\r\n") || head.ends_with("location: /"), "{head}");
-        assert!(head.contains(&format!("set-cookie: du_k={}; path=/; httponly; samesite=strict", f.key)), "{head}");
+        assert!(head.contains(&format!("set-cookie: du_k_{}={}; path=/; httponly; samesite=strict", f.port, f.session)), "{head}");
+        assert!(head.contains("content-security-policy: default-src 'none'") && head.contains("x-content-type-options: nosniff"), "303 carries the headers: {head}");
+        let (st, head, _) = f.get(&format!("/?k={}", f.key), &[]);
+        assert_eq!(st, 403, "the printed link works once");
+        assert!(head.contains("content-security-policy: default-src 'none'"), "403 carries the headers");
+        let as_cookie = ("Cookie", format!("du_k_{}={}", f.port, f.key));
+        assert_eq!(f.get("/", &[as_cookie]).0, 403, "the key is not a session");
         let (st, head, body) = f.get("/", &[f.cookie()]);
         assert_eq!(st, 200);
         assert!(head.contains("content-security-policy: default-src 'none'"), "{head}");
         assert!(head.contains("cache-control: no-store") && head.contains("x-content-type-options: nosniff"));
         assert!(body.contains("data-mode=\"web\""), "the web page");
         assert!(!body.contains(&f.key), "the key is never written into the page");
-        let wrong = ("Cookie", "du_k=ffffffffffffffffffffffffffffffff".to_string());
+        let wrong = ("Cookie", format!("du_k_{}=ffffffffffffffffffffffffffffffff", f.port));
         assert_eq!(f.get("/", &[wrong]).0, 403, "wrong cookie");
+        assert!(!body.contains(&f.session), "the session is never written into the page");
+    }
+
+    #[test]
+    fn repeated_headers_and_absolute_uris() {
+        let f = start("dup");
+        let c = f.cookie();
+        let evil_host = ("Host", "evil.example".to_string());
+        assert_eq!(f.get("/", &[c.clone(), evil_host]).0, 400, "two Hosts");
+        let mut two_origins = f.good();
+        two_origins.push(("Origin", "http://evil.example".into()));
+        assert_eq!(f.act(&two_origins, "terminal").0, 400, "two Origins");
+        let mut two_xdu = f.good();
+        two_xdu.push(("X-DU", "1".into()));
+        assert_eq!(f.act(&two_xdu, "terminal").0, 400, "two X-DU");
+        // an absolute-form target names another authority: the Host header still rules
+        let target = format!("http://evil.example:{}/", f.port);
+        let (st, _, _) = http(f.port, "GET", &target, &[("Host", "evil.example".into()), c.clone()], "");
+        assert_eq!(st, 421);
+        assert_eq!(http(f.port, "GET", "/", &[f.host(), c, ("Origin", "null".into())], "").0, 403, "Origin: null");
+        // a refused body is answered with a fixed message that echoes nothing
+        let (st, head, body) = http(f.port, "POST", "/act", &f.good(), r#"{"act":"<b>x</b>"}"#);
+        assert_eq!((st, body.as_str()), (400, "bad message"));
+        assert!(head.contains("content-security-policy") && head.contains("nosniff"));
+        assert!(f.rec.opens.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -326,7 +377,9 @@ mod tests {
         let path = format!(r#"{{"act":"terminal","id":"/etc","snap":"{}"}}"#, f.gen);
         assert_eq!(http(f.port, "POST", "/act", &good, &path).0, 400);
         let big_body = format!(r#"{{"act":"csp_violation","detail":"{}"}}"#, "x".repeat(5000));
-        assert_eq!(http(f.port, "POST", "/act", &good, &big_body).0, 413);
+        let (st, head, _) = http(f.port, "POST", "/act", &good, &big_body);
+        assert_eq!(st, 413);
+        assert!(head.contains("content-security-policy") && head.contains("nosniff"), "413 carries the headers");
         assert_eq!(http(f.port, "POST", "/act", &good, "{\"act\":\"terminal\",\"path\":\"/\"}").0, 400);
         assert_eq!(f.rec.opens.lock().unwrap().len(), 2, "no refused action ran");
     }
