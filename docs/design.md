@@ -305,7 +305,7 @@ A signed bundle walks `~/Library`, including `Containers` and `Group Containers`
 
 ## 13. Open questions
 
-1. **App name and bundle id.** Proposal: "Disk Map", `com.diploidgenomics.diskmap`.
+1. **App name and bundle id.** Decided: "Disk Map", `com.cschin.diskmap`. Licence: MIT, "Copyright (c) 2026 cschin" (`LICENSE`).
 2. **`notes.json`** (your remarks on places): keep it as a file in Application Support, or drop it?
 3. **Colour categories**, today hard-coded to `Sandbox`, `.ollama`, `Library` and others: derive them from top-level folders and the candidate rules, or a small config file?
 4. **Signing identity** for TCC: self-signed certificate or Apple Development?

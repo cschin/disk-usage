@@ -13,7 +13,7 @@ use std::process::Command;
 use diskmap_core::layout::{squarify, Rect};
 
 const NAME: &str = "Disk Map";
-const BUNDLE_ID: &str = "com.diploidgenomics.diskmap";
+const BUNDLE_ID: &str = "com.cschin.diskmap";
 const MIN_MACOS: &str = "12.0";
 
 fn main() {
