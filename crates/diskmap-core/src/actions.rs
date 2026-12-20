@@ -75,9 +75,17 @@ pub fn sh_quote(p: &Path) -> Vec<u8> {
     v
 }
 
+/// True if the bytes hold a control character (below 0x20, or 0x7F). Pasted into
+/// a shell, a newline runs what follows it and ESC can trigger key bindings,
+/// even inside quotes, so such a path is never put on the clipboard.
+pub fn has_control(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| b < 0x20 || b == 0x7f)
+}
+
 /// Check a request to measure a folder deeper: a current id of a tree folder
-/// in the home folder that is still a real folder (not a symlink).
-pub fn deeper_target(m: &Model, msg: &Msg) -> Result<std::path::PathBuf, String> {
+/// in the home folder that is still a real folder (not a symlink). `home` is the
+/// real home folder ($HOME), not the one the snapshot file claims.
+pub fn deeper_target(m: &Model, msg: &Msg, home: &Path) -> Result<std::path::PathBuf, String> {
     if msg.snap != m.generation() {
         return Err("the snapshot changed: reload".into());
     }
@@ -88,6 +96,9 @@ pub fn deeper_target(m: &Model, msg: &Msg) -> Result<std::path::PathBuf, String>
     let path = m.nodes[i].target.as_ref().ok_or("unknown item")?.path.clone();
     if !path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir) {
         return Err("refused: not a plain absolute path".into());
+    }
+    if !home.is_absolute() || !path.starts_with(home) {
+        return Err("only folders in the home folder can be measured deeper".into());
     }
     let md = std::fs::symlink_metadata(&path).map_err(|_| "it no longer exists")?;
     if !md.is_dir() {
@@ -118,6 +129,9 @@ pub fn plan(m: &Model, msg: &Msg, terminal: &str) -> Result<Plan, String> {
             Ok(Plan::Open(vec!["-b".into(), terminal.into(), folder.into_os_string()]))
         }
         Act::Finder => Ok(Plan::Open(vec!["-R".into(), path.into_os_string()])),
+        Act::CopyPath | Act::CopyCd if has_control(bytes) => {
+            Err("not copied: the name holds a control character (such as a newline) that could run commands when pasted into a shell".into())
+        }
         Act::CopyPath => Ok(Plan::Copy(bytes.to_vec())),
         Act::CopyCd => {
             let mut v = b"cd ".to_vec();

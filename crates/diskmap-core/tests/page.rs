@@ -306,6 +306,17 @@ fn actions_are_checked() {
     let Ok(Plan::Copy(b)) = actions::plan(&m, &msg(Act::CopyPath, &q, &g), t) else { panic!() };
     assert_eq!(b, h.0.join(HOSTILE[2]).as_os_str().as_bytes());
     assert_eq!(actions::sh_quote(Path::new("/a'b")), b"'/a'\\''b'");
+    // a name with a newline (or ESC, CR, DEL) is never put on the clipboard
+    let nl = id_of(&m, HOSTILE[3]);
+    for act in [Act::CopyPath, Act::CopyCd] {
+        let r = actions::plan(&m, &msg(act, &nl, &g), t);
+        assert!(r.as_ref().is_err_and(|e| e.contains("control character")), "{act:?}: {r:?}");
+    }
+    assert!(actions::plan(&m, &msg(Act::Finder, &nl, &g), t).is_ok(), "other actions still work");
+    for b in [&b"a\nb"[..], b"a\rb", b"a\x1bb", b"a\x7fb", b"\x01"] {
+        assert!(actions::has_control(b), "{b:?}");
+    }
+    assert!(!actions::has_control("caf\u{e9} it's ~/x $(y)".as_bytes()));
     // a candidate id acts on the candidate's path
     assert!(actions::plan(&m, &msg(Act::Finder, "c0", &g), t).is_ok());
 
@@ -340,6 +351,10 @@ fn snapshot_save_load_round_trip() {
     s.save(&f).unwrap();
     let back = Snapshot::load(&f).unwrap();
     assert_eq!(back, s);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "snapshots are private");
+    s.save(&f).unwrap();
+    assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "also when replaced");
     assert_eq!(back.home.children[1].name_os().as_bytes(), b"bad\xffname");
     let m = Model::new(back);
     let id = m.nodes.iter().position(|n| n.name == "bad\u{fffd}name").unwrap();

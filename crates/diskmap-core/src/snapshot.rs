@@ -373,7 +373,15 @@ impl Snapshot {
         }
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(format!(".tmp-{}", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec(self)?)?;
+        // 0600: a snapshot lists the large paths in the home folder
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = fs::remove_file(&tmp);
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+            f.write_all(&serde_json::to_vec(self)?)?;
+            f.sync_all()?;
+        }
         fs::rename(&tmp, path)
     }
 

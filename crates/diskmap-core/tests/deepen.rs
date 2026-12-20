@@ -155,12 +155,16 @@ fn deeper_requests_are_checked() {
     let id = |name: &str| format!("n{}", m.nodes.iter().position(|n| n.name == name).unwrap());
     let msg = |id: &str, snap: &str| Msg { act: Act::MeasureDeeper, id: id.into(), snap: snap.into(), detail: String::new() };
 
-    assert_eq!(actions::deeper_target(&m, &msg(&id("big"), &g)), Ok(big.clone()));
-    assert!(actions::deeper_target(&m, &msg(&id("big"), "stale")).is_err(), "stale snapshot");
-    assert!(actions::deeper_target(&m, &msg(&id("other.bin"), &g)).is_err(), "a file");
-    assert!(actions::deeper_target(&m, &msg("n0", &g)).is_err(), "the synthetic root");
-    assert!(actions::deeper_target(&m, &msg("c0", &g)).is_err(), "candidate ids are not tree folders");
-    assert!(actions::deeper_target(&m, &msg("/etc", &g)).is_err(), "a path is not an id");
+    assert_eq!(actions::deeper_target(&m, &msg(&id("big"), &g), &t.0), Ok(big.clone()));
+    assert!(actions::deeper_target(&m, &msg(&id("big"), "stale"), &t.0).is_err(), "stale snapshot");
+    assert!(actions::deeper_target(&m, &msg(&id("other.bin"), &g), &t.0).is_err(), "a file");
+    // the snapshot's own home_dir is not trusted: the real home must contain the folder
+    let other_home = std::env::temp_dir().join("diskmap-not-this-home");
+    assert!(actions::deeper_target(&m, &msg(&id("big"), &g), &other_home).is_err(), "outside the real home");
+    assert!(actions::deeper_target(&m, &msg(&id("big"), &g), Path::new("rel")).is_err(), "a relative home");
+    assert!(actions::deeper_target(&m, &msg("n0", &g), &t.0).is_err(), "the synthetic root");
+    assert!(actions::deeper_target(&m, &msg("c0", &g), &t.0).is_err(), "candidate ids are not tree folders");
+    assert!(actions::deeper_target(&m, &msg("/etc", &g), &t.0).is_err(), "a path is not an id");
     assert!(actions::parse(r#"{"act":"measure_deeper","id":"n1","snap":"x"}"#).is_ok());
 
     let cancel = AtomicBool::new(false);
@@ -175,5 +179,5 @@ fn deeper_requests_are_checked() {
     // the folder replaced by a symlink since the measure: refused
     fs::rename(&big, t.0.join("moved")).unwrap();
     std::os::unix::fs::symlink(t.0.join("moved"), &big).unwrap();
-    assert!(actions::deeper_target(&m, &msg(&id("big"), &g)).is_err(), "a symlink now");
+    assert!(actions::deeper_target(&m, &msg(&id("big"), &g), &t.0).is_err(), "a symlink now");
 }

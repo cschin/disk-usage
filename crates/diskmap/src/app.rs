@@ -36,6 +36,7 @@ enum UserEvent {
     Measured(Result<PathBuf, String>),
     /// A folder measured deeper: the new snapshot (already saved) and the folder.
     Deepened(Result<(Box<Snapshot>, PathBuf), String>),
+    Toast(String),
 }
 
 type State = Arc<RwLock<Option<Arc<Model>>>>;
@@ -61,6 +62,17 @@ fn spawn(program: &str, args: Vec<OsString>) {
             }
             Err(e) => eprintln!("diskmap: cannot run {program}: {e}"),
         }
+    });
+}
+
+/// Copy on a worker thread, so a stuck `pbcopy` never freezes the window.
+fn copy_async(bytes: Vec<u8>, proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let t = match copy(bytes) {
+            Ok(()) => "Copied".to_string(),
+            Err(e) => format!("Copy failed: {e}"),
+        };
+        let _ = proxy.send_event(UserEvent::Toast(t));
     });
 }
 
@@ -175,7 +187,7 @@ pub fn run() -> Result<(), String> {
                     Act::MeasureDeeper if !measuring => {
                         let model = state.read().map(|g| g.clone()).unwrap_or(None);
                         let Some(m) = model else { return };
-                        let folder = match actions::deeper_target(&m, &msg) {
+                        let folder = match store::home().and_then(|h| actions::deeper_target(&m, &msg, &h)) {
                             Ok(f) => f,
                             Err(e) => {
                                 js(&webview, "toast", e.into());
@@ -212,10 +224,7 @@ pub fn run() -> Result<(), String> {
                         let Some(m) = model else { return };
                         match actions::plan(&m, &msg, TERMINAL) {
                             Ok(Plan::Open(args)) => spawn(OPEN, args),
-                            Ok(Plan::Copy(b)) => match copy(b) {
-                                Ok(()) => js(&webview, "toast", "Copied".into()),
-                                Err(e) => js(&webview, "toast", format!("Copy failed: {e}").into()),
-                            },
+                            Ok(Plan::Copy(b)) => copy_async(b, proxy.clone()),
                             Err(e) => js(&webview, "toast", e.into()),
                         }
                     }
@@ -240,6 +249,7 @@ pub fn run() -> Result<(), String> {
                     }
                 }
             }
+            Event::UserEvent(UserEvent::Toast(text)) => js(&webview, "toast", text.into()),
             Event::UserEvent(UserEvent::Progress(text)) => {
                 js(&webview, "progress", serde_json::json!({"running": true, "text": text}));
             }
