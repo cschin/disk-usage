@@ -11,9 +11,17 @@
 #                                       a DRAFT by default; --publish makes it public at once
 #   tools/release.sh all [--publish] [--notes FILE]   check, dmg, notarize, publish
 #
-# Settings (environment):
-#   DISKMAP_SIGN_ID          signing identity, e.g. "Developer ID Application: Your Name (TEAMID)"   (required)
-#   DISKMAP_NOTARY_PROFILE   notarytool keychain profile name (default: diskmap-notary)
+# Or with flags, as Pangea Strata's build.sh takes them:
+#   tools/release.sh --dmg [--notarize] [--github [--publish] [--notes FILE]]
+#                                       --dmg: the dmg step; --notarize: then notarize; --github: then publish
+#
+# Settings (environment); the STRATA_ names are read too, so the identity and notary profile already
+# set up for Pangea Strata are reused as they are (the DISKMAP_ name wins when both are set):
+#   DISKMAP_SIGN_ID / STRATA_SIGN_ID                 "Developer ID Application: Your Name (TEAMID)" (required)
+#   DISKMAP_NOTARY_PROFILE / STRATA_NOTARY_PROFILE   notarytool keychain profile (default: diskmap-notary)
+# e.g.
+#   STRATA_SIGN_ID="Developer ID Application: NAME (TEAM)" STRATA_NOTARY_PROFILE=strata-notary \
+#     bash tools/release.sh --dmg --notarize
 #
 # One-time setup (needs a paid Apple Developer account):
 #   1. Create a "Developer ID Application" certificate (Xcode > Settings > Accounts > Manage Certificates,
@@ -25,14 +33,16 @@
 # The version comes from Cargo.toml ([workspace.package] version); bump it there and commit before releasing.
 # Nothing here deletes anything outside dist/. Secrets stay in your keychain; the script never reads or prints them.
 set -euo pipefail
-
+# The whole script is read before any of it runs (one group, ended by exit): bash reads a file as it
+# goes, so an edit made while a notarization waits would otherwise be read from the wrong place.
+{
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 DIST="$ROOT/dist"
 APP_NAME="Disk Map"
 APP="$ROOT/target/bundle/$APP_NAME.app"
-SIGN_ID="${DISKMAP_SIGN_ID:-}"
-PROFILE="${DISKMAP_NOTARY_PROFILE:-diskmap-notary}"
+SIGN_ID="${DISKMAP_SIGN_ID:-${STRATA_SIGN_ID:-}}"
+PROFILE="${DISKMAP_NOTARY_PROFILE:-${STRATA_NOTARY_PROFILE:-diskmap-notary}}"
 MISSES=0
 
 say()  { printf '%s\n' "$*"; }
@@ -86,7 +96,7 @@ check() {
     git_ready || true
     say "== signing identity"
     if [ -z "$SIGN_ID" ]; then
-        bad "DISKMAP_SIGN_ID is not set (export DISKMAP_SIGN_ID=\"Developer ID Application: Name (TEAMID)\")"
+        bad "DISKMAP_SIGN_ID (or STRATA_SIGN_ID) is not set: \"Developer ID Application: Name (TEAMID)\""
     elif security find-identity -v -p codesigning | grep -qF "\"$SIGN_ID\""; then
         case "$SIGN_ID" in
             "Developer ID Application:"*) ok "$SIGN_ID" ;;
@@ -108,7 +118,20 @@ check() {
 dmg() {
     local adhoc="$1" id stage info
     if [ "$adhoc" = 1 ]; then id="-"; say "== ad hoc trial build (cannot be notarized)"
-    else [ -n "$SIGN_ID" ] || die "DISKMAP_SIGN_ID is not set (or use --adhoc for a local trial)"; id="$SIGN_ID"; fi
+    else
+        [ -n "$SIGN_ID" ] || die "DISKMAP_SIGN_ID (or STRATA_SIGN_ID) is not set (or use --adhoc for a local trial)"
+        id="$SIGN_ID"
+        # The identity first, so a missing or untrusted one is said now, not as codesign's error after the build.
+        local ids; ids="$(security find-identity -v -p codesigning)"
+        case "$ids" in
+            *"\"$id\""*) ok "signing identity: $id" ;;
+            *) printf '%s\n' "$ids" | sed 's/^/    /' >&2
+               die "not a valid signing identity in the keychain: $id (the valid ones are above)" ;;
+        esac
+        case "$id" in "Developer ID Application:"*) ;; *) die "'$id' is not a Developer ID Application identity: Apple will not notarize it" ;; esac
+    fi
+    # The build carries the commit hash (window title, About); say when the tree differs from it.
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || say "  note  tracked files have changes: this build is marked '+changes'"
 
     say "== tests"
     cargo test --locked --workspace --quiet
@@ -219,10 +242,15 @@ publish() {
 }
 
 # ---------------------------------------------------------------- main
-cmd="${1:-check}"; [ $# -gt 0 ] && shift
-ADHOC=0 PUBLIC=0 NOTES=""
+cmd="${1:-check}"
+case "$cmd" in --*) cmd=flags ;; *) [ $# -gt 0 ] && shift ;; esac
+ADHOC=0 PUBLIC=0 NOTES="" F_DMG=0 F_NOTARIZE=0 F_GITHUB=0
 while [ $# -gt 0 ]; do
     case "$1" in
+        --dmg)      F_DMG=1 ;;
+        --notarize) F_NOTARIZE=1 ;;
+        --github)   F_GITHUB=1 ;;
+        -h|--help)  cmd=help ;;
         --adhoc)   ADHOC=1 ;;
         --publish) PUBLIC=1 ;;
         --notes)   [ $# -ge 2 ] || die "--notes needs a file"; NOTES="$2"; shift ;;
@@ -237,6 +265,14 @@ case "$cmd" in
     publish)  publish "$PUBLIC" "$NOTES" ;;
     all)      [ "$ADHOC" = 0 ] || die "--adhoc builds cannot be released"
               check; dmg 0; notarize; publish "$PUBLIC" "$NOTES" ;;
-    -h|--help|help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+    flags)    [ "$F_DMG" = 1 ] || die "--notarize and --github need --dmg (or use the steps: see help)"
+              if [ "$F_NOTARIZE" = 1 ] || [ "$F_GITHUB" = 1 ]; then [ "$ADHOC" = 0 ] || die "--adhoc builds cannot be notarized or released"; fi
+              [ "$F_GITHUB" = 0 ] || [ "$F_NOTARIZE" = 1 ] || die "--github needs --notarize"
+              dmg "$ADHOC"
+              [ "$F_NOTARIZE" = 0 ] || notarize
+              [ "$F_GITHUB" = 0 ] || publish "$PUBLIC" "$NOTES" ;;
+    -h|--help|help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" ;;
     *) die "unknown step '$cmd' (check, dmg, notarize, publish, all, help)" ;;
 esac
+exit
+}

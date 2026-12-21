@@ -72,12 +72,21 @@ tools/release.sh check       # read-only: reports anything missing
 tools/release.sh all         # test, bundle, dmg, notarize, staple, tag, draft GitHub release
 ```
 
+The same with flags, reusing a Developer ID and notary profile already set up for another app (the `STRATA_`
+names are read when the `DISKMAP_` ones are unset):
+
+```sh
+STRATA_SIGN_ID="Developer ID Application: Your Name (TEAMID)" \
+STRATA_NOTARY_PROFILE=strata-notary \
+bash tools/release.sh --dmg --notarize            # add --github for the draft GitHub release
+```
+
 `tools/release.sh dmg --adhoc` makes a trial image, signed ad hoc, without an Apple account. It is for this Mac
 only: Gatekeeper blocks it elsewhere.
 
 ## Not yet done
 
-A full native menu bar (the app menu has only Hide, ⌘H, and Quit, ⌘Q), cleanup-script suggestions, and a universal
+A full native menu bar (the app menu has only About, Hide, ⌘H, and Quit, ⌘Q), cleanup-script suggestions, and a universal
 (Intel + Apple Silicon) build.
 
 ## Licence

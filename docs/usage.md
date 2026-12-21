@@ -20,6 +20,9 @@ keychain. Without one the bundle is signed ad hoc, and macOS may ask for folder 
    - Click a tile to zoom in. The bar above the map shows where you are: **↑ Up** (or **Esc**) goes up one level,
      a path segment jumps to that folder, and **Actions ▾** opens the right-click menu for the folder on screen.
    - **⌘Q** quits the app and **⌘H** hides it (the Disk Map menu). Closing the window also quits.
+   - **Disk Map › About Disk Map** shows the version, the git revision (the number of commits) and the commit
+     hash. The window title shows the same, e.g. `Disk Map 0.1.0 · r17 · 51c13cde14c7`. A hash ending in
+     `+changes` means the build had uncommitted changes.
    - A tile labelled `a/b/c` is a chain of folders that each hold a single large subfolder.
 3. **Right-click a tile:**
    - *Open Terminal here*: opens Terminal at that folder (at the enclosing folder for a file).
@@ -57,7 +60,7 @@ Usage:
                                 a one-time key. There is no option to serve
                                 other machines.
   diskmap --help                show this help
-  diskmap --version             show the version
+  diskmap --version             show the version, git revision and commit
 
 Options for measure:
   --out FILE        where to write the snapshot
