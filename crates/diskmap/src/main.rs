@@ -15,20 +15,18 @@ use diskmap_core::render::fmt_bytes;
 use diskmap_core::snapshot;
 use diskmap_core::walk::Options;
 
-/// The git revision (commit count) this build came from, or "unknown".
-pub const GIT_REV: &str = env!("DISKMAP_GIT_REV");
 /// The commit hash (12 characters), with "+changes" if tracked files differed from it.
 pub const GIT_HASH: &str = env!("DISKMAP_GIT_HASH");
 
-/// `0.1.0 r16 7e07d8dc94b2`: version, revision and hash, as `--version` prints them
+/// `0.1.1 7e07d8dc94b2`: version and commit hash, as `--version` prints them
 /// after the name (and `cargo xtask bundle` reads them for Info.plist).
 pub fn build_id() -> String {
-    format!("{} r{GIT_REV} {GIT_HASH}", env!("CARGO_PKG_VERSION"))
+    format!("{} {GIT_HASH}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The window title: `Disk Map 0.1.0 · r16 · 7e07d8dc94b2`.
+/// The window title: `Disk Map 0.1.1 · 7e07d8dc94b2`.
 pub fn window_title() -> String {
-    format!("Disk Map {} · r{GIT_REV} · {GIT_HASH}", env!("CARGO_PKG_VERSION"))
+    format!("Disk Map {} · {GIT_HASH}", env!("CARGO_PKG_VERSION"))
 }
 
 pub const HELP: &str = "\
@@ -43,7 +41,7 @@ Usage:
                                 a one-time key. There is no option to serve
                                 other machines.
   diskmap --help                show this help
-  diskmap --version             show the version, git revision and commit
+  diskmap --version             show the version and git commit
 
 Options for measure:
   --out FILE        where to write the snapshot
@@ -224,20 +222,19 @@ mod tests {
         assert!(p(&["measure", "--out"]).is_err());
     }
 
-    /// The embedded revision and hash are this checkout's (known answer: git itself).
+    /// The embedded hash is this checkout's (known answer: git itself).
     #[test]
     fn build_id_matches_git() {
         let git = |a: &[&str]| {
             let o = std::process::Command::new("git").args(a).output().expect("git");
             String::from_utf8(o.stdout).unwrap().trim().to_string()
         };
-        assert_eq!(GIT_REV, git(&["rev-list", "--count", "HEAD"]));
         let head = git(&["rev-parse", "--short=12", "HEAD"]);
         assert!(GIT_HASH == head || GIT_HASH == format!("{head}+changes"), "{GIT_HASH} vs {head}");
         let id = build_id();
         let f: Vec<&str> = id.split_whitespace().collect();
-        assert_eq!(f, [env!("CARGO_PKG_VERSION"), &format!("r{GIT_REV}"), GIT_HASH]);
-        assert!(window_title().contains(GIT_HASH) && window_title().contains(&format!("r{GIT_REV}")));
+        assert_eq!(f, [env!("CARGO_PKG_VERSION"), GIT_HASH]);
+        assert!(window_title().contains(GIT_HASH) && !window_title().contains(" r"));
     }
 
     /// Every option and command the parser accepts appears in --help.

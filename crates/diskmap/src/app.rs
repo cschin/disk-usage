@@ -99,7 +99,7 @@ fn install_app_menu() {
     let app_menu = NSMenu::new(mtm);
     // SAFETY: `orderFrontStandardAboutPanel:`, `hide:` and `terminate:` are NSApplication
     // actions taking one sender argument. The About panel reads Info.plist: version,
-    // CFBundleVersion (the git revision) and NSHumanReadableCopyright (the commit hash).
+    // CFBundleVersion (the same version) and NSHumanReadableCopyright (the commit hash).
     let about = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
