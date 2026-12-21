@@ -159,13 +159,24 @@ fn in_rounded(x: f64, y: f64, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> boo
     (x - cx).hypot(y - cy) <= r
 }
 
+/// Space between the dark square's edge and the treemap (unit coords); with the tiles'
+/// own half-gap, the border gap is 1.5x the gap between tiles.
+const PAD: f64 = 0.006;
+
 /// A treemap of rounded tiles on a dark rounded square, on the macOS icon grid (content ~80%).
 fn pixel(x: f64, y: f64, tiles: &[(usize, Rect)]) -> [f64; 4] {
     let (m, r) = (0.1, 0.18); // margin, corner radius (unit coords)
     if !in_rounded(x, y, m, m, 1.0 - m, 1.0 - m, r) {
         return [0.0; 4];
     }
-    let (gap, tr) = (0.012, 0.03); // gap between tiles, tile corner radius
+    let (gap, tr) = (0.012, 0.03); // half the gap between tiles, inner tile corner radius
+    // Tiles are clipped to a rounded square concentric with the dark one: same corner
+    // centres, radius reduced by the border gap. Corner tiles then follow its curve
+    // at an even distance, whatever their size.
+    let e = m + PAD + gap; // the treemap's outer tile edge
+    if !in_rounded(x, y, e, e, 1.0 - e, 1.0 - e, r - (PAD + gap)) {
+        return [0x26 as f64, 0x26 as f64, 0x2a as f64, 255.0];
+    }
     for (i, t) in tiles {
         if in_rounded(x, y, t.x + gap, t.y + gap, t.x + t.w - gap, t.y + t.h - gap, tr) {
             let c = COLORS[*i % COLORS.len()];
@@ -176,9 +187,9 @@ fn pixel(x: f64, y: f64, tiles: &[(usize, Rect)]) -> [f64; 4] {
 }
 
 fn icon_rgba(px: u32) -> Vec<u8> {
-    // inset enough that no tile corner reaches the rounded corners
-    let inner = Rect::new(0.1 + 0.06, 0.1 + 0.06, 0.8 - 0.12, 0.8 - 0.12);
-    let tiles = squarify(&[40, 24, 14, 10, 7, 5], inner);
+    // The treemap sits PAD inside the square; corner tiles follow its rounded corners.
+    let inner = Rect::new(0.1 + PAD, 0.1 + PAD, 0.8 - 2.0 * PAD, 0.8 - 2.0 * PAD);
+    let tiles = squarify(&[40, 24, 14, 9, 9], inner);
     let ss = 4; // 4x4 supersampling for smooth edges
     let mut out = Vec::with_capacity((px * px * 4) as usize);
     for py in 0..px {
