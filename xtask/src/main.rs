@@ -1,10 +1,12 @@
-//! `cargo xtask bundle [--sign IDENTITY]`: build `target/bundle/Disk Map.app`.
+//! `cargo xtask bundle [--sign IDENTITY] [--hardened]`: build `target/bundle/Disk Map.app`.
+//! `cargo xtask version`: print the workspace version (used by `tools/release.sh`).
 //!
 //! - release build of `diskmap`, copied to `Contents/MacOS/diskmap`
 //! - `Info.plist`
 //! - `AppIcon.icns`: a treemap drawn in Rust at every iconset size, packed by `iconutil`
 //! - signed with `codesign`: the identity from `--sign` or `DISKMAP_SIGN_ID`, else ad hoc
 //!   (an ad hoc signature changes with every build, so macOS may ask for access again)
+//! - `--hardened`: hardened runtime and a secure timestamp, as notarization requires
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,15 +22,23 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("bundle") => {
-            let sign = match args.get(1).map(String::as_str) {
-                Some("--sign") => args.get(2).cloned(),
-                None => std::env::var("DISKMAP_SIGN_ID").ok(),
-                Some(a) => Err(format!("unexpected argument {a:?}")).unwrap_or_else(|e: String| die(&e)),
-            };
-            bundle(sign)
+            let (mut sign, mut hardened) = (None, false);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--sign" => sign = Some(it.next().cloned().unwrap_or_else(|| die("--sign needs an identity"))),
+                    "--hardened" => hardened = true,
+                    a => die(&format!("unexpected argument {a:?}")),
+                }
+            }
+            bundle(sign.or_else(|| std::env::var("DISKMAP_SIGN_ID").ok()), hardened)
+        }
+        Some("version") => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            Ok(())
         }
         Some("icon") => args.get(1).ok_or("usage: cargo xtask icon OUT.png".to_string()).and_then(|p| write_png(Path::new(p), 1024)),
-        _ => Err("usage: cargo xtask bundle [--sign IDENTITY] | cargo xtask icon OUT.png".into()),
+        _ => Err("usage: cargo xtask bundle [--sign IDENTITY] [--hardened] | cargo xtask icon OUT.png | cargo xtask version".into()),
     };
     if let Err(e) = r {
         die(&e);
@@ -49,7 +59,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-fn bundle(sign: Option<String>) -> Result<(), String> {
+fn bundle(sign: Option<String>, hardened: bool) -> Result<(), String> {
     let root = root();
     run(Command::new(std::env::var("CARGO").unwrap_or("cargo".into())).current_dir(&root).args(["build", "--release", "-p", "diskmap"]))?;
     let out = root.join("target/bundle");
@@ -70,7 +80,15 @@ fn bundle(sign: Option<String>) -> Result<(), String> {
         eprintln!("xtask: no signing identity (--sign or DISKMAP_SIGN_ID): signing ad hoc. Full Disk Access may need granting again after each build.");
         "-".into()
     });
-    run(Command::new("/usr/bin/codesign").args(["--force", "--timestamp=none", "--sign", &id]).arg(&app))?;
+    let mut cs = Command::new("/usr/bin/codesign");
+    cs.args(["--force", "--sign", &id]);
+    if hardened {
+        // Notarization needs the hardened runtime and a secure timestamp (which contacts Apple).
+        cs.args(["--options", "runtime", "--timestamp"]);
+    } else {
+        cs.arg("--timestamp=none");
+    }
+    run(cs.arg(&app))?;
     run(Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--verbose=1"]).arg(&app))?;
     println!("built {}", app.display());
     Ok(())
