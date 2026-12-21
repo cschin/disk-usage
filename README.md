@@ -4,7 +4,7 @@ Where the space on this Mac goes: a native macOS app, written in Rust, that meas
 a treemap you can zoom into. It points out likely cleanup candidates (build output, caches, downloaded models, VM disk
 images) but **never deletes or changes anything**.
 
-Status: early prototype (0.1.0), macOS only, not notarized. See [`docs/usage.md`](docs/usage.md) for how to use it and
+Status: early prototype (0.1.0), macOS only. See [`docs/usage.md`](docs/usage.md) for how to use it and
 [`docs/design.md`](docs/design.md) for the design.
 
 ## What it does
@@ -58,11 +58,27 @@ cargo run --release -p diskmap -- --help
 | `xtask` | `cargo xtask bundle`: `Info.plist`, icon drawn in Rust, code signature |
 | `docs/` | Usage guide; design document (a working draft: it also plans parts not built yet) |
 | `tools/grant-access.sh` | Fetches crates and vendor files for an offline development sandbox |
+| `tools/release.sh` | Builds a signed `.dmg`, notarizes it and creates the GitHub release (run it in your own terminal) |
 | `archive/python` | The retired Python version, kept for reference; nothing depends on it |
+
+## Releasing
+
+Needs a Developer ID Application certificate, a `notarytool` keychain profile and `gh auth login`; the one-time
+setup is at the top of `tools/release.sh`. Bump `version` in `Cargo.toml`, commit and push, then:
+
+```sh
+export DISKMAP_SIGN_ID="Developer ID Application: Your Name (TEAMID)"
+tools/release.sh check       # read-only: reports anything missing
+tools/release.sh all         # test, bundle, dmg, notarize, staple, tag, draft GitHub release
+```
+
+`tools/release.sh dmg --adhoc` makes a trial image, signed ad hoc, without an Apple account. It is for this Mac
+only: Gatekeeper blocks it elsewhere.
 
 ## Not yet done
 
-A full native menu bar (the app menu has only Hide, ⌘H, and Quit, ⌘Q), cleanup-script suggestions, and notarized distribution.
+A full native menu bar (the app menu has only Hide, ⌘H, and Quit, ⌘Q), cleanup-script suggestions, and a universal
+(Intel + Apple Silicon) build.
 
 ## Licence
 
