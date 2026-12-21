@@ -69,7 +69,8 @@ fn bundle(sign: Option<String>, hardened: bool) -> Result<(), String> {
     fs::create_dir_all(contents.join("MacOS")).map_err(|e| e.to_string())?;
     fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
     fs::copy(root.join("target/release/diskmap"), contents.join("MacOS/diskmap")).map_err(|e| e.to_string())?;
-    fs::write(contents.join("Info.plist"), info_plist()).map_err(|e| e.to_string())?;
+    let (rev, hash) = build_id(&root.join("target/release/diskmap"))?;
+    fs::write(contents.join("Info.plist"), info_plist(&rev, &hash)).map_err(|e| e.to_string())?;
     run(Command::new("/usr/bin/plutil").arg("-lint").arg(contents.join("Info.plist")))?;
 
     // iconutil refused the iconset inside the sandbox; the .icns container is
@@ -94,7 +95,30 @@ fn bundle(sign: Option<String>, hardened: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn info_plist() -> String {
+/// The git revision and hash the built binary carries (`diskmap --version` prints
+/// `diskmap 0.1.0 r16 7e07d8dc94b2`), so the About panel names the same build as the
+/// window title. Revision "unknown" becomes 0, as CFBundleVersion must be a number.
+fn build_id(bin: &Path) -> Result<(String, String), String> {
+    let out = Command::new(bin).arg("--version").output().map_err(|e| format!("{}: {e}", bin.display()))?;
+    let s = String::from_utf8_lossy(&out.stdout).to_string();
+    parse_build_id(&s).ok_or(format!("cannot read the build id from {s:?}"))
+}
+
+fn parse_build_id(s: &str) -> Option<(String, String)> {
+    let f: Vec<&str> = s.split_whitespace().collect();
+    let ["diskmap", v, rev, hash] = f[..] else { return None };
+    if v != env!("CARGO_PKG_VERSION") {
+        return None;
+    }
+    let rev = rev.strip_prefix('r')?;
+    let rev = if rev.bytes().all(|b| b.is_ascii_digit()) && !rev.is_empty() { rev } else { "0" };
+    if !hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+') {
+        return None;
+    }
+    Some((rev.to_string(), hash.to_string()))
+}
+
+fn info_plist(rev: &str, hash: &str) -> String {
     let v = env!("CARGO_PKG_VERSION");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -108,7 +132,9 @@ fn info_plist() -> String {
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{v}</string>
-  <key>CFBundleVersion</key><string>{v}</string>
+  <key>CFBundleVersion</key><string>{rev}</string>
+  <key>NSHumanReadableCopyright</key><string>Revision {rev} · commit {hash}
+Copyright © 2026 cschin · MIT License</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>{MIN_MACOS}</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
@@ -216,4 +242,24 @@ fn write_png(path: &Path, px: u32) -> Result<(), String> {
     enc.set_depth(png::BitDepth::Eight);
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
     w.write_image_data(&icon_rgba(px)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_id_parsing() {
+        let v = env!("CARGO_PKG_VERSION");
+        let ok = |s: String| parse_build_id(&s);
+        assert_eq!(ok(format!("diskmap {v} r16 7e07d8dc94b2\n")), Some(("16".into(), "7e07d8dc94b2".into())));
+        assert_eq!(ok(format!("diskmap {v} r16 7e07d8dc94b2+changes")), Some(("16".into(), "7e07d8dc94b2+changes".into())));
+        assert_eq!(ok(format!("diskmap {v} runknown unknown")), Some(("0".into(), "unknown".into())));
+        assert_eq!(ok("diskmap 9.9.9 r1 abc".into()), None, "another version");
+        assert_eq!(ok(format!("diskmap {v} r1 <b>")), None, "markup in the hash");
+        assert_eq!(ok(format!("diskmap {v}")), None);
+        let p = info_plist("16", "7e07d8dc94b2");
+        assert!(p.contains("<key>CFBundleVersion</key><string>16</string>"));
+        assert!(p.contains("commit 7e07d8dc94b2"));
+    }
 }

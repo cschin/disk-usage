@@ -97,7 +97,19 @@ fn install_app_menu() {
     };
     let app = NSApplication::sharedApplication(mtm);
     let app_menu = NSMenu::new(mtm);
-    // SAFETY: `hide:` and `terminate:` are NSApplication actions taking one sender argument.
+    // SAFETY: `orderFrontStandardAboutPanel:`, `hide:` and `terminate:` are NSApplication
+    // actions taking one sender argument. The About panel reads Info.plist: version,
+    // CFBundleVersion (the git revision) and NSHumanReadableCopyright (the commit hash).
+    let about = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            ns_string!("About Disk Map"),
+            Some(sel!(orderFrontStandardAboutPanel:)),
+            ns_string!(""),
+        )
+    };
+    app_menu.addItem(&about);
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let hide = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), ns_string!("Hide Disk Map"), Some(sel!(hide:)), ns_string!("h"))
     };
@@ -130,7 +142,7 @@ pub fn run() -> Result<(), String> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
-        .with_title("Disk Map")
+        .with_title(crate::window_title())
         .with_inner_size(LogicalSize::new(1280.0, 900.0))
         .with_min_inner_size(LogicalSize::new(640.0, 480.0))
         .build(&event_loop)
