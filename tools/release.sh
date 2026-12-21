@@ -97,7 +97,7 @@ check() {
     say "== signing identity"
     if [ -z "$SIGN_ID" ]; then
         bad "DISKMAP_SIGN_ID (or STRATA_SIGN_ID) is not set: \"Developer ID Application: Name (TEAMID)\""
-    elif security find-identity -v -p codesigning | grep -qF "\"$SIGN_ID\""; then
+    elif grep -qF "\"$SIGN_ID\"" <<<"$(security find-identity -v -p codesigning)"; then
         case "$SIGN_ID" in
             "Developer ID Application:"*) ok "$SIGN_ID" ;;
             *) bad "'$SIGN_ID' is not a Developer ID Application identity: Apple will not notarize it" ;;
@@ -173,7 +173,9 @@ json_field() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }
 notarize() {
     local out="$DIST/notary-$VERSION.json" status id mnt rc=0
     [ -f "$DMG" ] || die "no $DMG: run 'tools/release.sh dmg' first"
-    codesign -dvv "$DMG" 2>&1 | grep -q '^Authority=Developer ID Application' \
+    # Capture first: under pipefail, `codesign | grep -q` fails when grep exits early and codesign gets SIGPIPE.
+    local dinfo; dinfo="$(codesign -dvv "$DMG" 2>&1)" || die "cannot read the signature of $DMG"
+    grep -q '^Authority=Developer ID Application' <<<"$dinfo" \
         || die "$DMG is not Developer ID signed (an --adhoc trial cannot be notarized)"
     say "== notarize (this usually takes a few minutes)"
     xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait --output-format json > "$out" || true
