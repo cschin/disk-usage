@@ -4,7 +4,7 @@ Where the space on this Mac goes: a native macOS app, written in Rust, that meas
 a treemap you can zoom into. It points out likely cleanup candidates (build output, caches, downloaded models, VM disk
 images) but **never deletes or changes anything**.
 
-Status: early prototype (0.1.0), macOS only. See [`docs/usage.md`](docs/usage.md) for how to use it and
+Status: early prototype (0.1.1), macOS only. See [`docs/usage.md`](docs/usage.md) for how to use it and
 [`docs/design.md`](docs/design.md) for the design.
 
 ## What it does
