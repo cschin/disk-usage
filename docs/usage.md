@@ -30,6 +30,10 @@ keychain. Without one the bundle is signed ad hoc, and macOS may ask for folder 
    twice, so the total is what removing them all would free.
 5. **Snapshots folder** button: shows `~/Library/Application Support/Disk Map/snapshots/` in Finder.
 
+**Times:** the page shows times ("Measured …", "measured deeper …") in the time zone set in System Settings ›
+General › Date & Time, as `YYYY-MM-DD HH:MM ZONE`. Daylight saving follows the date shown. Snapshots store Unix
+seconds, so they read correctly after a zone change; the log file stays in UTC.
+
 **Log:** the app writes problems to `~/Library/Logs/Disk Map/diskmap.log` (and to stderr): page script errors,
 CSP violations, refused IPC messages, and programs that could not be started. The file is readable by you only
 (0600). At 1 MiB it is renamed to `diskmap.log.1` and a new one is started. Open it with Console.app or `tail -f`.
