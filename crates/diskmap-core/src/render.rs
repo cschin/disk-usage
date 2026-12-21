@@ -42,8 +42,49 @@ pub fn fmt_bytes(b: u64) -> String {
     }
 }
 
-/// `YYYY-MM-DD HH:MM UTC` from Unix seconds (civil-from-days, no time crate).
+/// `YYYY-MM-DD HH:MM ZONE` in this Mac's local time zone, from Unix seconds.
+/// The offset and zone name come from `localtime_r`, so daylight saving is
+/// applied for the date shown, not for today. Falls back to UTC on failure.
 pub fn fmt_time(t: i64) -> String {
+    match local_offset(t) {
+        Some((off, zone)) => fmt_time_at(t, off, &zone),
+        None => fmt_time_at(t, 0, "UTC"),
+    }
+}
+
+/// The local UTC offset in seconds and the zone abbreviation at time `t`.
+fn local_offset(t: i64) -> Option<(i64, String)> {
+    let tt: libc::time_t = t.try_into().ok()?;
+    // SAFETY: tzset only (re)reads TZ and the system zone; localtime_r need
+    // not do so. `tm` is plain data; localtime_r writes it, null on error.
+    extern "C" {
+        fn tzset();
+    }
+    unsafe { tzset() };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
+        return None;
+    }
+    let zone = if tm.tm_zone.is_null() {
+        String::new()
+    } else {
+        // SAFETY: tm_zone points to a static NUL-terminated zone name.
+        unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }.to_string_lossy().into_owned()
+    };
+    let off = tm.tm_gmtoff as i64;
+    let zone = if zone.is_empty() || !zone.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-') {
+        let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
+        format!("UTC{sign}{:02}:{:02}", a / 3600, a % 3600 / 60)
+    } else {
+        zone
+    };
+    Some((off, zone))
+}
+
+/// `YYYY-MM-DD HH:MM ZONE` for Unix seconds `t` shifted by `offset` seconds
+/// (civil-from-days, no time crate).
+pub fn fmt_time_at(t: i64, offset: i64, zone: &str) -> String {
+    let t = t + offset;
     let days = t.div_euclid(86400);
     let secs = t.rem_euclid(86400);
     let z = days + 719468;
@@ -55,7 +96,7 @@ pub fn fmt_time(t: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", secs / 3600, secs % 3600 / 60)
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} {zone}", secs / 3600, secs % 3600 / 60)
 }
 
 fn age(now: i64, t: i64) -> String {
